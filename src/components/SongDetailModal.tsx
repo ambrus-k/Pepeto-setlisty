@@ -31,6 +31,9 @@ const LANGUAGE_LABELS: Record<string, string> = {
   de: 'Němčina',
   es: 'Španělština',
   fr: 'Francouzština',
+  la: 'Latina',
+  pl: 'Polština',
+  ru: 'Ruština',
   multi: 'Vícejazyčná',
   instrumental: 'Instrumentální (bez zpěvu)',
 };
@@ -100,17 +103,21 @@ export const SongDetailModal: React.FC<SongDetailModalProps> = ({
                 </span>
               )}
 
-              <span
-                className="text-xs font-bold px-2 py-0.5 rounded border border-black/15 inline-flex items-center gap-1"
-                style={{
-                  backgroundColor: song.bgColor || '#ffffff',
-                  color: song.textColor || '#000000',
-                }}
-                title="Barevné kódování z Excelu kapely"
-              >
-                <Mic className="w-3 h-3" />
-                <span>{singerName}</span>
-              </span>
+              {(!song.libraryId ||
+                song.libraryId === PRIMARY_PEPETO_LIBRARY_ID ||
+                Boolean(song.pepeto?.singer)) && (
+                <span
+                  className="text-xs font-bold px-2 py-0.5 rounded border border-black/15 inline-flex items-center gap-1"
+                  style={{
+                    backgroundColor: song.bgColor || '#ffffff',
+                    color: song.textColor || '#000000',
+                  }}
+                  title="Barevné kódování z Excelu kapely"
+                >
+                  <Mic className="w-3 h-3" />
+                  <span>{singerName}</span>
+                </span>
+              )}
 
               {isCommonlyPlayed === true && (
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-700/70 text-emerald-300">

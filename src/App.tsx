@@ -28,7 +28,11 @@ import { DisplaySettingsModal } from './components/DisplaySettingsModal';
 import { SongDetailModal } from './components/SongDetailModal';
 import { SetlistManagerModal } from './components/SetlistManagerModal';
 import { importMssText, importXlsxBuffer, ImportResult } from './services/importSetlist';
-import { enrichSongsWithDatabase, getBundledDatabaseSongs } from './services/songEnricher';
+import {
+  enrichSongsWithDatabase,
+  enrichStandaloneLibrarySongs,
+  getBundledDatabaseSongs,
+} from './services/songEnricher';
 import {
   SongFilterState,
   DEFAULT_SONG_FILTER,
@@ -561,12 +565,15 @@ function SetlistStudio() {
 
         if (savedLibraries && savedLibraries.length > 0) {
           const hydratedLibs = savedLibraries.map((lib) =>
-            lib.usesXlsxSync
+            lib.usesXlsxSync || lib.id === PRIMARY_PEPETO_LIBRARY_ID
               ? {
                   ...lib,
                   songs: enrichSongsWithDatabase(lib.songs, undefined, lib.singerLegend || savedLegend),
                 }
-              : lib
+              : {
+                  ...lib,
+                  songs: enrichStandaloneLibrarySongs(lib.songs, lib.id),
+                }
           );
           setLibraries(hydratedLibs);
           if (typeof navigator === 'undefined' || navigator.onLine) {
@@ -711,10 +718,13 @@ function SetlistStudio() {
           : [];
 
       if (incomingRawLibs.length > 0) {
-        // Exclusively enrich Pepeto XLSX-paired library; standalone MSS template libraries remain untouched!
+        // Enrich Pepeto XLSX-paired library with Pepeto DB + Excel colors; enrich standalone MSS libraries with standalone metadata DB
         const finalLibraries = incomingRawLibs.map((lib) => {
-          if (!lib.usesXlsxSync) {
-            return lib;
+          if (!lib.usesXlsxSync && lib.id !== PRIMARY_PEPETO_LIBRARY_ID) {
+            return {
+              ...lib,
+              songs: enrichStandaloneLibrarySongs(lib.songs, lib.id),
+            };
           }
           const libLegend =
             lib.singerLegend && lib.singerLegend.length > 0 ? lib.singerLegend : liveLegend;
@@ -780,12 +790,15 @@ function SetlistStudio() {
       if (savedLibs && savedLibs.length > 0) {
         setLibraries(
           savedLibs.map((lib) =>
-            lib.usesXlsxSync
+            lib.usesXlsxSync || lib.id === PRIMARY_PEPETO_LIBRARY_ID
               ? {
                   ...lib,
                   songs: enrichSongsWithDatabase(lib.songs, undefined, lib.singerLegend || savedLegend),
                 }
-              : lib
+              : {
+                  ...lib,
+                  songs: enrichStandaloneLibrarySongs(lib.songs, lib.id),
+                }
           )
         );
       } else if (localSongs && localSongs.length > 0) {

@@ -75,6 +75,41 @@ export interface PepetoSongDatabase {
   songs: Song[];
 }
 
+export interface StandaloneLibraryMetadataEntry
+  extends Partial<
+    Omit<
+      Song,
+      | 'id'
+      | 'catalogNumber'
+      | 'mss_songId'
+      | 'pdf_title'
+      | 'xlsx_title'
+      | 'textColor'
+      | 'bgColor'
+      | 'pepeto'
+    >
+  > {
+  libraryId: string;
+  mss_title: string;
+  mss_fileName?: string | null;
+}
+
+export interface StandaloneLibrariesMetadataDatabase {
+  schemaVersion: string;
+  databaseName: string;
+  generatedAt: string;
+  libraries?: Record<
+    string,
+    {
+      name: string;
+      sourceFileName: string;
+      songCount: number;
+    }
+  >;
+  stats?: Record<string, any>;
+  songs: StandaloneLibraryMetadataEntry[];
+}
+
 export interface SetlistGroup {
   id: string;
   name: string;
