@@ -1,10 +1,13 @@
 import React from 'react';
-import { Plus, X } from 'lucide-react';
-import { SetlistGroup } from '../types';
+import { Library, Plus, X } from 'lucide-react';
+import { RepertoireLibrary, SetlistGroup } from '../types';
 
 export type PaneSide = 'left' | 'right';
 
 interface SetTabsProps {
+  libraries: RepertoireLibrary[];
+  activeLibraryId: string;
+  onSelectLibrary: (id: string) => void;
   sets: SetlistGroup[];
   leftSourceId: string;
   rightSourceId: string;
@@ -15,6 +18,9 @@ interface SetTabsProps {
 }
 
 export const SetTabs: React.FC<SetTabsProps> = ({
+  libraries,
+  activeLibraryId,
+  onSelectLibrary,
   sets,
   leftSourceId,
   rightSourceId,
@@ -25,6 +31,7 @@ export const SetTabs: React.FC<SetTabsProps> = ({
 }) => {
   const activeSourceId = activePane === 'left' ? leftSourceId : rightSourceId;
   const canCloseDynamic = sets.length > 1;
+  const activeLibrary = libraries.find((l) => l.id === activeLibraryId) || libraries[0];
 
   const renderPaneBadges = (setId: string, isActive: boolean, isLightActive: boolean) => {
     const inLeft = leftSourceId === setId;
@@ -71,6 +78,46 @@ export const SetTabs: React.FC<SetTabsProps> = ({
   return (
     <div className="shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 py-1 transition-colors">
       <div className="max-w-[1600px] mx-auto flex flex-nowrap items-center gap-1.5 overflow-x-auto horizontal-scroll-row whitespace-nowrap py-0.5">
+        {/* Independent Library Switcher */}
+        <div
+          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-700/70 bg-indigo-50/80 dark:bg-indigo-950/50 px-2 py-0.5 shrink-0"
+          title={
+            activeLibrary?.usesXlsxSync
+              ? `Aktivní knihovna: ${activeLibrary.name} (synchronizováno s ${activeLibrary.xlsxFileName || 'Seznam not Pepeta komplet.xlsx'})`
+              : `Aktivní knihovna: ${activeLibrary?.name || 'Knihovna'} (samostatná MSS předloha bez XLSX)`
+          }
+        >
+          <Library className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+          <select
+            aria-label="Aktivní knihovna repertoáru"
+            value={activeLibrary?.id || activeLibraryId}
+            onChange={(e) => onSelectLibrary(e.target.value)}
+            disabled={libraries.length <= 1}
+            className="bg-transparent text-xs font-bold text-indigo-900 dark:text-indigo-100 focus:outline-none cursor-pointer disabled:cursor-default max-w-[12.5rem] truncate [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-white"
+          >
+            {libraries.length > 0 ? (
+              libraries.map((lib) => (
+                <option key={lib.id} value={lib.id}>
+                  {lib.name} ({lib.songs.length})
+                </option>
+              ))
+            ) : (
+              <option value={activeLibraryId}>Pepeto komplet setlist</option>
+            )}
+          </select>
+          <span
+            className={`rounded px-1 py-0.2 text-[0.5625rem] font-extrabold uppercase tracking-wider shrink-0 ${
+              activeLibrary?.usesXlsxSync
+                ? 'bg-emerald-600 text-white'
+                : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            {activeLibrary?.usesXlsxSync ? 'XLSX' : 'MSS'}
+          </span>
+        </div>
+
+        <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 shrink-0 mx-0.5" />
+
         {/* All sets rendered in exact user-defined order */}
         {sets.map((set) => {
           const isActive = set.id === activeSourceId;

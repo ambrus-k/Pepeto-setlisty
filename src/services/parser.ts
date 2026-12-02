@@ -838,3 +838,38 @@ export function pairMssAndXlsx(
   result.sort((a, b) => a.id - b.id);
   return result;
 }
+
+/**
+ * Converts a standalone MobileSheets (.mss) song list into an independent library
+ * WITHOUT pairing with XLSX, Lidovky 500-series coloring, or Pepeto singer legend.
+ */
+export function convertStandaloneMssToSongs(mssList: ParsedMssItem[]): Song[] {
+  const result: Song[] = mssList.map((mss, idx) => {
+    const detectedSax = extractSaxTag(mss.mss_title);
+    const resolvedFileName = mss.fileName || `${mss.mss_title}.pdf`;
+
+    return {
+      id: mss.id,
+      order: idx + 1,
+      mss_songId: mss.mss_songId,
+      mss_title: mss.mss_title,
+      pdf_title: mss.mss_title,
+      fileName: resolvedFileName,
+      mss_fileName: resolvedFileName,
+      fileType: mss.fileType !== undefined ? mss.fileType : 1,
+      textColor: '#000000',
+      bgColor: '#ffffff',
+      isPlayableSong: true,
+      pepeto: detectedSax
+        ? {
+            sax: detectedSax,
+            bgColor: '#ffffff',
+            isCommonlyPlayed: true,
+          }
+        : undefined,
+    };
+  });
+
+  result.sort((a, b) => a.id - b.id);
+  return result;
+}

@@ -26,6 +26,7 @@ interface ImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   masterSongs: Song[];
+  usePepetoAliases?: boolean;
   onApplyImport: (result: ImportResult) => void;
 }
 
@@ -33,6 +34,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   isOpen,
   onClose,
   masterSongs,
+  usePepetoAliases = true,
   onApplyImport,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -65,7 +67,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
       if (lower.endsWith('.mss') || lower.endsWith('.xml')) {
         const text = await file.text();
-        const result = importMssText(text, masterSongs, fileName);
+        const result = importMssText(text, masterSongs, fileName, usePepetoAliases);
         setParsedPreview(result);
         setEditableEventName(result.eventName);
         setEditableEventDate(result.eventDate || '');
@@ -76,7 +78,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         file.type.includes('excel')
       ) {
         const buffer = await file.arrayBuffer();
-        const result = await importXlsxBuffer(buffer, masterSongs, fileName);
+        const result = await importXlsxBuffer(buffer, masterSongs, fileName, usePepetoAliases);
         setParsedPreview(result);
         setEditableEventName(result.eventName);
         setEditableEventDate(result.eventDate || '');

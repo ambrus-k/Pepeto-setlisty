@@ -28,11 +28,15 @@ import type {
   AdminLogEntry,
   ServerDriveStatus,
   PepetoSingerLegendItem,
+  RepertoireLibrary,
+  RepertoireLibrarySummary,
 } from '../types/index.ts';
+import { PRIMARY_PEPETO_LIBRARY_ID } from '../types/index.ts';
 import {
   parseMssXml,
   parseXlsxWithLegend,
   pairMssAndXlsx,
+  convertStandaloneMssToSongs,
   normalizeLegendSingerName,
   normalizeHexColor,
 } from './parser.ts';
@@ -68,8 +72,9 @@ export function getAdminLogs(): AdminLogEntry[] {
   return [...adminLogs];
 }
 
-// In-memory songs & legend cache
+// In-memory songs, libraries & legend cache
 let cachedSongs: Song[] = [];
+let cachedLibraries: RepertoireLibrary[] = [];
 let cachedDbSongs: Song[] = [];
 let cachedLegend: PepetoSingerLegendItem[] = [];
 let lastSyncedAt: number | undefined;
@@ -366,17 +371,131 @@ export function normalizeDriveFileName(name: string): string {
 }
 
 /**
+ * Strips extension, removes Czech diacritics, replaces separators with spaces, and lowercases.
+ */
+export function normalizeDriveBaseName(fileName: string): string {
+  return String(fileName || '')
+    .trim()
+    .replace(/\.(mss|xlsx|xls|xml)$/i, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Identifies the ONLY primary MSS file ("Pepeto komplet setlist") that pairs with XLSX & Pepeto DB.
+ */
+export function isPrimaryPepetoMssFile(fileName: string): boolean {
+  const trimmed = String(fileName || '').trim();
+  if (!trimmed || trimmed.startsWith('~$') || !trimmed.toLowerCase().endsWith('.mss')) {
+    return false;
+  }
+  const base = normalizeDriveBaseName(trimmed);
+  return (
+    base === 'pepeto komplet setlist' ||
+    base === 'pepeto komplet' ||
+    (base.includes('pepeto') && base.includes('komplet') && base.includes('setlist'))
+  );
+}
+
+/**
+ * Identifies the ONLY authoritative XLSX file ("Seznam not Pepeta komplet") paired with Pepeto komplet setlist.
+ */
+export function isPrimaryPepetoXlsxFile(fileName: string): boolean {
+  const trimmed = String(fileName || '').trim();
+  if (!trimmed || trimmed.startsWith('~$') || !trimmed.toLowerCase().endsWith('.xlsx')) {
+    return false;
+  }
+  const base = normalizeDriveBaseName(trimmed);
+  return (
+    (base.includes('seznam') && base.includes('pepeta') && base.includes('komplet')) ||
+    (base.includes('pepeta') && base.includes('komplet')) ||
+    (base.includes('seznam') && base.includes('pepeto') && base.includes('komplet'))
+  );
+}
+
+/**
+ * Formats a human-readable library name from a Drive .mss filename.
+ */
+export function formatLibraryDisplayName(fileName: string, isPrimaryPepeto: boolean): string {
+  if (isPrimaryPepeto) return 'Pepeto komplet setlist';
+  const cleaned = String(fileName || '')
+    .trim()
+    .replace(/\.(mss|xml)$/i, '')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || String(fileName || '').trim() || 'Knihovna';
+}
+
+/**
+ * Builds a stable library identifier from a Drive .mss filename.
+ */
+export function buildLibraryId(fileName: string, isPrimaryPepeto: boolean): string {
+  if (isPrimaryPepeto) return PRIMARY_PEPETO_LIBRARY_ID;
+  const slug = normalizeDriveBaseName(fileName)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `mss-${slug || 'library'}`;
+}
+
+function sortFilesNewestFirst<T extends { modifiedTime?: string }>(files: T[]): T[] {
+  return [...files].sort((a, b) => {
+    const timeA = a.modifiedTime ? Date.parse(a.modifiedTime) : 0;
+    const timeB = b.modifiedTime ? Date.parse(b.modifiedTime) : 0;
+    return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0);
+  });
+}
+
+function selectPrimaryPepetoXlsxFile(files: any[]): any | undefined {
+  const candidates = files.filter(
+    (f) => f?.mimeType !== 'application/vnd.google-apps.folder' && isPrimaryPepetoXlsxFile(f?.name || '')
+  );
+  if (candidates.length <= 1) return candidates[0];
+  return [...candidates].sort((a, b) => {
+    const baseA = normalizeDriveBaseName(a.name || '');
+    const baseB = normalizeDriveBaseName(b.name || '');
+    const prefA = baseA.includes('seznam') && baseA.includes('pepeta') && baseA.includes('komplet') ? 1 : 0;
+    const prefB = baseB.includes('seznam') && baseB.includes('pepeta') && baseB.includes('komplet') ? 1 : 0;
+    if (prefA !== prefB) return prefB - prefA;
+    const timeA = a.modifiedTime ? Date.parse(a.modifiedTime) : 0;
+    const timeB = b.modifiedTime ? Date.parse(b.modifiedTime) : 0;
+    return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0);
+  })[0];
+}
+
+function deduplicateMssFilesByLibraryId(files: any[]): any[] {
+  const sorted = sortFilesNewestFirst(
+    files.filter((f) => {
+      const name = String(f?.name || '').trim();
+      return (
+        f?.mimeType !== 'application/vnd.google-apps.folder' &&
+        !name.startsWith('~$') &&
+        name.toLowerCase().endsWith('.mss')
+      );
+    })
+  );
+  const byLibId = new Map<string, any>();
+  for (const file of sorted) {
+    const libId = buildLibraryId(file.name, isPrimaryPepetoMssFile(file.name));
+    if (!byLibId.has(libId)) {
+      byLibId.set(libId, file);
+    }
+  }
+  return Array.from(byLibId.values());
+}
+
+/**
  * Finds the newest matching file by normalized name (sorted by modifiedTime descending).
  */
 function findNewestMatchingFile(files: any[], targetName: string): any | undefined {
   const normalizedTarget = normalizeDriveFileName(targetName);
   const matches = files.filter((f) => normalizeDriveFileName(f.name || '') === normalizedTarget);
   if (matches.length <= 1) return matches[0];
-  return [...matches].sort((a, b) => {
-    const timeA = a.modifiedTime ? Date.parse(a.modifiedTime) : 0;
-    const timeB = b.modifiedTime ? Date.parse(b.modifiedTime) : 0;
-    return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0);
-  })[0];
+  return sortFilesNewestFirst(matches)[0];
 }
 
 /**
@@ -887,6 +1006,8 @@ export async function testDriveConnection(): Promise<{
     hasXlsxFile: boolean;
     mssFileName?: string;
     xlsxFileName?: string;
+    mssFiles?: string[];
+    additionalLibraryFiles?: string[];
     error?: string;
   };
   osaFolder: {
@@ -1032,8 +1153,11 @@ export async function testDriveConnection(): Promise<{
   let dataError = '';
   let hasMss = false;
   let hasXlsx = false;
+  let hasPrimaryMss = false;
   let mssName = '';
   let xlsxName = '';
+  let mssFiles: string[] = [];
+  let additionalLibraryFiles: string[] = [];
 
   if (dataFolderId) {
     try {
@@ -1044,16 +1168,25 @@ export async function testDriveConnection(): Promise<{
         dataAccessible = true;
         dataFolderName = json.name;
 
-        const files = await searchDrive(`'${dataFolderId}' in parents and trashed = false`, token);
-        const mss = files.find((f) => f.name.toLowerCase().endsWith('.mss'));
-        const xlsx = files.find((f) => f.name.toLowerCase().endsWith('.xlsx'));
-        if (mss) {
+        const files = await listFilesInFolder(dataFolderId, token);
+        const dedupMss = deduplicateMssFilesByLibraryId(files);
+        const primaryMss = dedupMss.find((f) => isPrimaryPepetoMssFile(f.name || ''));
+        const primaryXlsx = selectPrimaryPepetoXlsxFile(files);
+
+        mssFiles = dedupMss.map((f) => String(f.name || '')).filter(Boolean);
+        additionalLibraryFiles = dedupMss
+          .filter((f) => !isPrimaryPepetoMssFile(f.name || ''))
+          .map((f) => String(f.name || ''))
+          .filter(Boolean);
+
+        if (dedupMss.length > 0) {
           hasMss = true;
-          mssName = mss.name;
+          hasPrimaryMss = Boolean(primaryMss);
+          mssName = primaryMss?.name || dedupMss[0]?.name || '';
         }
-        if (xlsx) {
+        if (primaryXlsx) {
           hasXlsx = true;
-          xlsxName = xlsx.name;
+          xlsxName = primaryXlsx.name;
         }
       } else {
         const errJson = await res.json().catch(() => ({}));
@@ -1137,11 +1270,11 @@ export async function testDriveConnection(): Promise<{
   } else if (!rootAccessible || !dataAccessible || !osaAccessible) {
     overallStatus = 'FOLDER_NOT_SHARED';
     message = `Aplikace nemá přístup ke všem složkám. Otevřete na Google Disku nadřazenou složku „Playlisty“ a nasdílejte ji jako Editor na účet: ${clientEmail || 'OAuth2 účet majitele'} (podsložky přístup zdědí).`;
-  } else if (!hasMss || !hasXlsx) {
+  } else if (!hasMss || (hasPrimaryMss && !hasXlsx)) {
     overallStatus = 'FILES_MISSING';
     const missing = [];
     if (!hasMss) missing.push('.mss soubor');
-    if (!hasXlsx) missing.push('.xlsx soubor');
+    if (hasPrimaryMss && !hasXlsx) missing.push('Seznam not Pepeta komplet.xlsx / PEPETA_KOMPLET.xlsx');
     message = `Složka "${dataFolderName}" je přístupná, ale chybí v ní: ${missing.join(', ')}.`;
   }
 
@@ -1170,6 +1303,8 @@ export async function testDriveConnection(): Promise<{
       hasXlsxFile: hasXlsx,
       mssFileName: mssName,
       xlsxFileName: xlsxName,
+      mssFiles,
+      additionalLibraryFiles,
       error: dataError,
     },
     osaFolder: {
@@ -1187,24 +1322,49 @@ export async function testDriveConnection(): Promise<{
 }
 
 /**
- * Synchronizes repertoire from Google Drive (.mss + .xlsx with legend)
+ * Synchronizes repertoire libraries from Google Drive.
+ * - "Pepeto komplet setlist" pairs exclusively with "Seznam not Pepeta komplet" (.xlsx + legend + optional DB JSON).
+ * - Every other .mss file in Play listy MobileSheets_data creates a separate standalone library without XLSX/Pepeto sync.
  */
 export async function syncMasterSongsFromDrive(forceRefresh = false): Promise<{
   success: boolean;
   count: number;
   songs: Song[];
+  libraries?: RepertoireLibrary[];
+  defaultLibraryId?: string;
   dbSongs?: Song[];
   singerLegend?: PepetoSingerLegendItem[];
   syncedAt: number;
   source: 'google-drive' | 'cached' | 'fallback';
   message?: string;
 }> {
-  // If we already have cached songs and force is not set, return cached
-  if (!forceRefresh && cachedSongs.length > 0 && lastSyncedAt) {
+  const buildCachedLibrariesFallback = (): RepertoireLibrary[] => {
+    if (cachedLibraries.length > 0) return cachedLibraries;
+    if (cachedSongs.length === 0) return [];
+    return [
+      {
+        id: PRIMARY_PEPETO_LIBRARY_ID,
+        name: 'Pepeto komplet setlist',
+        sourceFileName: 'PEPETO_KOMPLET_SETLIST.mss',
+        usesXlsxSync: true,
+        isDefault: true,
+        songs: cachedSongs,
+        singerLegend: cachedLegend.length > 0 ? cachedLegend : undefined,
+      },
+    ];
+  };
+
+  // If we already have cached libraries/songs and force is not set, return cached
+  if (!forceRefresh && (cachedLibraries.length > 0 || cachedSongs.length > 0) && lastSyncedAt) {
+    const effectiveLibraries = buildCachedLibrariesFallback();
+    const defaultLib =
+      effectiveLibraries.find((l) => l.id === PRIMARY_PEPETO_LIBRARY_ID) || effectiveLibraries[0];
     return {
       success: true,
       count: cachedSongs.length,
       songs: cachedSongs,
+      libraries: effectiveLibraries,
+      defaultLibraryId: defaultLib?.id || PRIMARY_PEPETO_LIBRARY_ID,
       dbSongs: cachedDbSongs.length > 0 ? cachedDbSongs : undefined,
       singerLegend: cachedLegend.length > 0 ? cachedLegend : undefined,
       syncedAt: lastSyncedAt,
@@ -1215,153 +1375,299 @@ export async function syncMasterSongsFromDrive(forceRefresh = false): Promise<{
   const auth = getGoogleAuthClient();
   const { dataFolderId } = getActiveFolderIds();
 
-  // If Service Account is not set up, return clear message and zero songs
   if (!auth) {
-    addLog('warning', 'SYNC_CONFIG_MISSING', 'Google Service Account credentials chybí v .env. Vložte GOOGLE_CLIENT_EMAIL a GOOGLE_PRIVATE_KEY.');
+    addLog('warning', 'SYNC_CONFIG_MISSING', 'Přihlašovací údaje ke Google Disku chybí v .env.');
     return {
       success: false,
       count: 0,
       songs: [],
       syncedAt: 0,
       source: 'google-drive',
-      message: 'Google Service Account není nakonfigurován. Vložte přihlašovací údaje k servisnímu účtu.',
+      message: 'Google Drive přihlášení není nakonfigurováno.',
     };
   }
 
   try {
-    addLog('info', 'SYNC_START', 'Zahajuji synchronizaci z Google Disku přes Service Account...');
+    addLog('info', 'SYNC_START', 'Zahajuji synchronizaci knihoven z Google Disku...');
     const token = await getServiceAccountAccessToken();
 
-    // 1. Locate Data Folder or files
-    let folderQuery = '';
-    if (dataFolderId) {
-      folderQuery = `'${dataFolderId}' in parents and trashed = false`;
-    } else {
-      folderQuery = `trashed = false`;
-    }
-
-    // 2. Search for MSS and XLSX files
+    // 1. List files inside Data Folder ("Play listy MobileSheets_data")
     let files: any[] = [];
     try {
-      files = await searchDrive(folderQuery, token);
+      if (dataFolderId) {
+        files = await listFilesInFolder(dataFolderId, token);
+      } else {
+        files = await searchDrive('trashed = false', token);
+      }
     } catch (searchErr: any) {
-      // If searching with specific parent failed, fallback to name search
-      console.warn('Parent query failed, trying global search:', searchErr);
+      console.warn('Data folder listing failed, trying searchDrive fallback:', searchErr);
+      if (dataFolderId) {
+        files = await searchDrive(`'${dataFolderId}' in parents and trashed = false`, token).catch(() => []);
+      }
     }
 
-    let mssFile = files.find((f) => {
-      const n = f.name.toLowerCase();
-      return n === 'pepeto_komplet_setlist.mss' || n.endsWith('.mss');
-    });
+    const nonFolderFiles = files.filter(
+      (f) =>
+        f?.mimeType !== 'application/vnd.google-apps.folder' &&
+        !String(f?.name || '').trim().startsWith('~$')
+    );
 
-    let xlsxFile = files.find((f) => {
-      const n = f.name.toLowerCase();
-      return n === 'pepeta_komplet.xlsx' || n.endsWith('.xlsx');
-    });
+    // 2. Collect all unique .mss files in the data folder (newest modifiedTime wins per library ID)
+    let deduplicatedMss = deduplicateMssFilesByLibraryId(nonFolderFiles);
+    let primaryMssFile = deduplicatedMss.find((f) => isPrimaryPepetoMssFile(f.name || ''));
 
-    // If not found in parent folder, try universal name search
-    if (!mssFile) {
-      const globalMss = await searchDrive("name contains 'PEPETO_KOMPLET' and trashed = false", token);
-      mssFile = globalMss.find((f) => f.name.toLowerCase().endsWith('.mss')) || globalMss[0];
+    // Targeted global fallback for the primary Pepeto MSS file only if absent from dataFolder
+    if (!primaryMssFile) {
+      try {
+        const globalMss = await searchDrive(
+          "(name contains 'PEPETO_KOMPLET' or name contains 'Pepeto komplet') and trashed = false",
+          token
+        );
+        const candidates = sortFilesNewestFirst(
+          globalMss.filter(
+            (f) =>
+              f?.mimeType !== 'application/vnd.google-apps.folder' &&
+              isPrimaryPepetoMssFile(f?.name || '')
+          )
+        );
+        if (candidates[0]) {
+          primaryMssFile = candidates[0];
+          deduplicatedMss = [primaryMssFile, ...deduplicatedMss];
+        }
+      } catch (globalErr) {
+        console.warn('Global fallback search for primary Pepeto MSS failed:', globalErr);
+      }
     }
-    if (!xlsxFile) {
-      const globalXlsx = await searchDrive("name contains 'PEPETA_KOMPLET' and trashed = false", token);
-      xlsxFile = globalXlsx.find((f) => f.name.toLowerCase().endsWith('.xlsx')) || globalXlsx[0];
+
+    // 3. Locate the SINGLE authoritative XLSX file ("Seznam not Pepeta komplet")
+    let primaryXlsxFile = selectPrimaryPepetoXlsxFile(nonFolderFiles);
+    if (primaryMssFile && !primaryXlsxFile) {
+      try {
+        const globalXlsx = await searchDrive(
+          "(name contains 'PEPETA_KOMPLET' or name contains 'Pepeta komplet' or name contains 'pepeta komplet') and trashed = false",
+          token
+        );
+        primaryXlsxFile = selectPrimaryPepetoXlsxFile(globalXlsx);
+      } catch (globalXlsxErr) {
+        console.warn('Global fallback search for Pepeta komplet XLSX failed:', globalXlsxErr);
+      }
     }
 
-    if (!mssFile || !xlsxFile) {
-      const missing = [];
-      if (!mssFile) missing.push('PEPETO_KOMPLET_SETLIST.mss');
-      if (!xlsxFile) missing.push('PEPETA_KOMPLET.xlsx');
-      const errStr = `Na Google Disku ve složce chybí požadované soubory: ${missing.join(', ')}`;
+    if (deduplicatedMss.length === 0) {
+      const errStr =
+        'Na Google Disku ve složce dat (Play listy MobileSheets_data) nebyl nalezen žádný .mss soubor.';
       addLog('error', 'SYNC_FILES_MISSING', errStr);
       throw new Error(errStr);
     }
 
-    addLog('info', 'SYNC_DOWNLOADING', `Stahuji soubory: ${mssFile.name} (${mssFile.id}) a ${xlsxFile.name} (${xlsxFile.id})`);
+    const secondaryMssFiles = deduplicatedMss.filter(
+      (f) => f !== primaryMssFile && !isPrimaryPepetoMssFile(f.name || '')
+    );
 
-    // 3. Download both files
-    const [mssBuffer, xlsxBuffer] = await Promise.all([
-      downloadFileFromDrive(mssFile.id, token),
-      downloadFileFromDrive(xlsxFile.id, token),
-    ]);
-
-    // 3b. Optionally download rich metadata DB JSON if present in the Data folder
-    const dbJsonFile =
-      files.find((f) => f.name.toLowerCase() === 'pepeto-songs-app-db.json') ||
-      files.find((f) => f.name.toLowerCase() === 'pepeto-songs-database.json');
-
+    // 4. Optional rich metadata DB JSON (used EXCLUSIVELY for Pepeto komplet setlist)
     let driveDbSongs: Song[] = [];
-    if (dbJsonFile) {
-      try {
-        const dbBuffer = await downloadFileFromDrive(dbJsonFile.id, token);
-        const dbParsed = JSON.parse(new TextDecoder('utf-8').decode(dbBuffer));
-        if (Array.isArray(dbParsed?.songs)) {
-          driveDbSongs = dbParsed.songs;
-          addLog('info', 'SYNC_DB_JSON', `Načtena rozšířená databáze z Google Disku (${dbJsonFile.name}: ${driveDbSongs.length} záznamů).`);
+    if (primaryMssFile) {
+      const dbJsonFile =
+        nonFolderFiles.find((f) => String(f.name || '').toLowerCase() === 'pepeto-songs-app-db.json') ||
+        nonFolderFiles.find((f) => String(f.name || '').toLowerCase() === 'pepeto-songs-database.json');
+
+      if (dbJsonFile) {
+        try {
+          const dbBuffer = await downloadFileFromDrive(dbJsonFile.id, token);
+          const dbParsed = JSON.parse(new TextDecoder('utf-8').decode(dbBuffer));
+          if (Array.isArray(dbParsed?.songs)) {
+            driveDbSongs = dbParsed.songs;
+            addLog(
+              'info',
+              'SYNC_DB_JSON',
+              `Načtena rozšířená databáze pro Pepeto (${dbJsonFile.name}: ${driveDbSongs.length} záznamů).`
+            );
+          }
+        } catch (dbErr: any) {
+          console.warn('Optional Drive DB JSON parse failed:', dbErr?.message);
         }
-      } catch (dbErr: any) {
-        console.warn('Optional Drive DB JSON parse failed:', dbErr?.message);
       }
     }
 
-    // 4. Parse MSS (XML) and XLSX (ExcelJS + OpenXML with colors & dynamic legend)
-    const mssText = new TextDecoder('utf-8').decode(mssBuffer);
-    const parsedMss = parseMssXml(mssText);
-    const { items: parsedXlsx, legend: parsedLegend } = await parseXlsxWithExcelJsAndLegend(xlsxBuffer);
+    const builtLibraries: RepertoireLibrary[] = [];
+    const warnings: string[] = [];
+    let primaryLegend: PepetoSingerLegendItem[] = [];
 
-    lastParsedXlsx = parsedXlsx;
-    lastParsedLegend = parsedLegend;
-    const coloredInXlsx = parsedXlsx.filter((x) => x.bgColor && x.bgColor !== '#ffffff');
-    addLog('info', 'XLSX_STATS', `XLSX celkem skladeb: ${parsedXlsx.length}, obarvených: ${coloredInXlsx.length}, bílé: ${parsedXlsx.length - coloredInXlsx.length}`);
-    if (parsedLegend.length > 0) {
-      addLog(
-        'info',
-        'XLSX_LEGEND',
-        `Načtena legenda z Excelu (${parsedLegend.length} barev): ${parsedLegend.map((l) => `${l.bgColor}=${l.singer}`).join(', ')}`
-      );
+    // 5. Process the ONLY Pepeto XLSX-paired library: "Pepeto komplet setlist"
+    if (primaryMssFile) {
+      if (primaryXlsxFile) {
+        addLog(
+          'info',
+          'SYNC_DOWNLOADING',
+          `Páruji hlavní knihovnu: ${primaryMssFile.name} (${primaryMssFile.id}) + ${primaryXlsxFile.name} (${primaryXlsxFile.id})`
+        );
+        const [mssBuffer, xlsxBuffer] = await Promise.all([
+          downloadFileFromDrive(primaryMssFile.id, token),
+          downloadFileFromDrive(primaryXlsxFile.id, token),
+        ]);
+        const mssText = new TextDecoder('utf-8').decode(mssBuffer);
+        const parsedMss = parseMssXml(mssText);
+        const { items: parsedXlsx, legend: parsedLegend } = await parseXlsxWithExcelJsAndLegend(xlsxBuffer);
+
+        lastParsedXlsx = parsedXlsx;
+        lastParsedLegend = parsedLegend;
+        primaryLegend = parsedLegend;
+
+        const coloredInXlsx = parsedXlsx.filter((x) => x.bgColor && x.bgColor !== '#ffffff');
+        addLog(
+          'info',
+          'XLSX_STATS',
+          `XLSX (${primaryXlsxFile.name}) skladeb: ${parsedXlsx.length}, obarvených: ${coloredInXlsx.length}`
+        );
+        if (parsedLegend.length > 0) {
+          addLog(
+            'info',
+            'XLSX_LEGEND',
+            `Legenda z Excelu (${parsedLegend.length} barev): ${parsedLegend.map((l) => `${l.bgColor}=${l.singer}`).join(', ')}`
+          );
+        }
+
+        const paired = pairMssAndXlsx(parsedMss, parsedXlsx, parsedLegend);
+        if (paired.length === 0) {
+          throw new Error(`Soubor „${primaryMssFile.name}“ neobsahuje žádné platné skladby.`);
+        }
+
+        builtLibraries.push({
+          id: PRIMARY_PEPETO_LIBRARY_ID,
+          name: 'Pepeto komplet setlist',
+          sourceFileName: primaryMssFile.name,
+          driveFileId: primaryMssFile.id,
+          modifiedTime: primaryMssFile.modifiedTime,
+          usesXlsxSync: true,
+          xlsxFileName: primaryXlsxFile.name,
+          isDefault: true,
+          songs: paired,
+          singerLegend: parsedLegend.length > 0 ? parsedLegend : undefined,
+        });
+      } else {
+        const missingMsg =
+          'Chybí XLSX soubor „Seznam not Pepeta komplet.xlsx“ (PEPETA_KOMPLET.xlsx) pro spárování s Pepeto komplet setlist.';
+        addLog('warning', 'SYNC_XLSX_MISSING', missingMsg);
+        if (secondaryMssFiles.length === 0) {
+          throw new Error(`Na Google Disku ve složce dat chybí požadovaný soubor: Seznam not Pepeta komplet.xlsx`);
+        }
+        warnings.push(missingMsg);
+        const mssBuffer = await downloadFileFromDrive(primaryMssFile.id, token);
+        const parsedMss = parseMssXml(new TextDecoder('utf-8').decode(mssBuffer));
+        const standaloneSongs = convertStandaloneMssToSongs(parsedMss);
+        if (standaloneSongs.length > 0) {
+          builtLibraries.push({
+            id: PRIMARY_PEPETO_LIBRARY_ID,
+            name: 'Pepeto komplet setlist',
+            sourceFileName: primaryMssFile.name,
+            driveFileId: primaryMssFile.id,
+            modifiedTime: primaryMssFile.modifiedTime,
+            usesXlsxSync: false,
+            isDefault: true,
+            songs: standaloneSongs,
+          });
+        }
+      }
     }
 
-    // 5. Pair them using authoritative colors & parsed legend from Excel
-    const paired = pairMssAndXlsx(parsedMss, parsedXlsx, parsedLegend);
+    // 6. Process all OTHER .mss files as independent standalone libraries (NO XLSX, NO Pepeto DB)
+    for (const secFile of secondaryMssFiles) {
+      const libName = formatLibraryDisplayName(secFile.name, false);
+      const libId = buildLibraryId(secFile.name, false);
+      try {
+        const secBuffer = await downloadFileFromDrive(secFile.id, token);
+        const secText = new TextDecoder('utf-8').decode(secBuffer);
+        const parsedSecMss = parseMssXml(secText);
+        const standaloneSongs = convertStandaloneMssToSongs(parsedSecMss);
 
-    if (paired.length === 0) {
-      throw new Error('Při parsování souborů .mss a .xlsx nebyly nalezeny žádné skladby.');
+        if (standaloneSongs.length === 0) {
+          addLog('warning', 'SYNC_LIBRARY_SKIP', `Knihovna „${secFile.name}“ neobsahuje žádné skladby a byla přeskočena.`);
+          continue;
+        }
+
+        builtLibraries.push({
+          id: libId,
+          name: libName,
+          sourceFileName: secFile.name,
+          driveFileId: secFile.id,
+          modifiedTime: secFile.modifiedTime,
+          usesXlsxSync: false,
+          isDefault: false,
+          songs: standaloneSongs,
+        });
+        addLog(
+          'info',
+          'SYNC_LIBRARY_LOADED',
+          `Načtena samostatná MSS knihovna „${libName}“ (${secFile.name}): ${standaloneSongs.length} skladeb (bez XLSX).`
+        );
+      } catch (secErr: any) {
+        addLog(
+          'warning',
+          'SYNC_LIBRARY_SKIP',
+          `Chyba při načítání MSS knihovny „${secFile.name}“: ${secErr?.message || 'neznámá chyba'}`
+        );
+      }
     }
 
-    cachedSongs = paired;
-    if (parsedLegend.length > 0) {
-      cachedLegend = parsedLegend;
+    // 7. Sort libraries: primary Pepeto library first, then standalone libraries alphabetically (Czech locale)
+    builtLibraries.sort((a, b) => {
+      if (a.id === PRIMARY_PEPETO_LIBRARY_ID && b.id !== PRIMARY_PEPETO_LIBRARY_ID) return -1;
+      if (b.id === PRIMARY_PEPETO_LIBRARY_ID && a.id !== PRIMARY_PEPETO_LIBRARY_ID) return 1;
+      return a.name.localeCompare(b.name, 'cs');
+    });
+
+    if (builtLibraries.length === 0 || builtLibraries.every((l) => l.songs.length === 0)) {
+      throw new Error('Při parsování souborů .mss nebyly nalezeny žádné skladby.');
+    }
+
+    const defaultLib =
+      builtLibraries.find((l) => l.id === PRIMARY_PEPETO_LIBRARY_ID) || builtLibraries[0];
+
+    cachedLibraries = builtLibraries;
+    cachedSongs = defaultLib.songs;
+    if (primaryLegend.length > 0) {
+      cachedLegend = primaryLegend;
     }
     if (driveDbSongs.length > 0) {
       cachedDbSongs = driveDbSongs;
     }
     lastSyncedAt = Date.now();
 
-    addLog('success', 'SYNC_SUCCESS', `Úspěšně spárováno a načteno ${paired.length} skladeb z Google Disku (${parsedLegend.length} barev v legendě)!`);
+    const summaryMsg =
+      `Synchronizováno ${builtLibraries.length} knihoven (${builtLibraries
+        .map((l) => `${l.name}: ${l.songs.length}${l.usesXlsxSync ? ' [XLSX]' : ' [MSS]'}`)
+        .join('; ')})` + (warnings.length > 0 ? ` — Upozornění: ${warnings.join(' ')}` : '');
+    addLog('success', 'SYNC_SUCCESS', summaryMsg);
 
     return {
       success: true,
-      count: paired.length,
-      songs: paired,
+      count: cachedSongs.length,
+      songs: cachedSongs,
+      libraries: cachedLibraries,
+      defaultLibraryId: defaultLib.id,
       dbSongs: driveDbSongs.length > 0 ? driveDbSongs : undefined,
-      singerLegend: parsedLegend.length > 0 ? parsedLegend : undefined,
+      singerLegend: primaryLegend.length > 0 ? primaryLegend : undefined,
       syncedAt: lastSyncedAt,
       source: 'google-drive',
-      message: `Úspěšně synchronizováno ${paired.length} skladeb z Google Disku.`,
+      message: summaryMsg,
     };
   } catch (err: any) {
     addLog('error', 'SYNC_ERROR', `Chyba při synchronizaci: ${err.message}`);
-    if (cachedSongs.length > 0) {
+    const fallbackLibraries = buildCachedLibrariesFallback();
+    if (cachedSongs.length > 0 || fallbackLibraries.length > 0) {
+      const defaultLib =
+        fallbackLibraries.find((l) => l.id === PRIMARY_PEPETO_LIBRARY_ID) || fallbackLibraries[0];
       return {
         success: true,
         count: cachedSongs.length,
         songs: cachedSongs,
+        libraries: fallbackLibraries,
+        defaultLibraryId: defaultLib?.id || PRIMARY_PEPETO_LIBRARY_ID,
         dbSongs: cachedDbSongs.length > 0 ? cachedDbSongs : undefined,
         singerLegend: cachedLegend.length > 0 ? cachedLegend : undefined,
         syncedAt: lastSyncedAt || Date.now(),
         source: 'cached',
-        message: `Synchronizace selhala (${err.message}), použita stávající cache (${cachedSongs.length} skladeb).`,
+        message: `Synchronizace selhala (${err.message}), použita stávající cache (${fallbackLibraries.length} knihoven).`,
       };
     }
 
@@ -2111,6 +2417,16 @@ export function getServerDriveStatus(): ServerDriveStatus {
     yearFolderIds[y] = id;
   }
 
+  const librarySummaries: RepertoireLibrarySummary[] = cachedLibraries.map((lib) => ({
+    id: lib.id,
+    name: lib.name,
+    sourceFileName: lib.sourceFileName,
+    songCount: lib.songs.length,
+    usesXlsxSync: lib.usesXlsxSync,
+    xlsxFileName: lib.xlsxFileName,
+    isDefault: lib.isDefault,
+  }));
+
   return {
     serviceAccountConfigured: serviceAccountConfigured || oauth2Configured,
     authMode,
@@ -2125,8 +2441,10 @@ export function getServerDriveStatus(): ServerDriveStatus {
     osaFolderId: osaFolderId || undefined,
     exportFolderId: rootFolderId || undefined,
     yearFolderIds,
-    hasCachedData: cachedSongs.length > 0,
+    hasCachedData: cachedSongs.length > 0 || cachedLibraries.length > 0,
     totalCachedSongs: cachedSongs.length,
+    totalLibraries: cachedLibraries.length,
+    librarySummaries,
     lastSyncedAt,
     lastExportedAt,
   };

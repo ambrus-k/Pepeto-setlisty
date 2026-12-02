@@ -1,5 +1,12 @@
 import localforage from 'localforage';
-import type { Song, EventProject, PendingUpload, PepetoSingerLegendItem } from '../types/index.ts';
+import type {
+  Song,
+  EventProject,
+  PendingUpload,
+  PepetoSingerLegendItem,
+  RepertoireLibrary,
+} from '../types/index.ts';
+import { PRIMARY_PEPETO_LIBRARY_ID } from '../types/index.ts';
 
 // Configure localforage instance for MobileSheets Setlist Studio
 const store = localforage.createInstance({
@@ -10,6 +17,7 @@ const store = localforage.createInstance({
 
 const KEYS = {
   MASTER_SONGS: 'master_songs_db',
+  LIBRARIES: 'repertoire_libraries_db',
   SINGER_LEGEND: 'singer_legend_db',
   CURRENT_PROJECT: 'current_active_project',
   SAVED_PROJECTS: 'saved_projects_list',
@@ -19,6 +27,21 @@ const KEYS = {
 
 const LOCAL_PROJECT_MIRROR_KEY = 'pepeto_current_project_v1';
 const LOCAL_WORKSPACE_UI_KEY = 'pepeto_workspace_ui_v1';
+const LOCAL_ACTIVE_LIBRARY_KEY = 'pepeto_active_library_id_v1';
+
+function getLibraryMirrorKey(libraryId: string): string {
+  if (!libraryId || libraryId === PRIMARY_PEPETO_LIBRARY_ID) {
+    return LOCAL_PROJECT_MIRROR_KEY;
+  }
+  return `pepeto_project_v1_${libraryId}`;
+}
+
+function getLibraryIdbKey(libraryId: string): string {
+  if (!libraryId || libraryId === PRIMARY_PEPETO_LIBRARY_ID) {
+    return KEYS.CURRENT_PROJECT;
+  }
+  return `project_lib_${libraryId}`;
+}
 
 export interface WorkspaceUiState {
   leftSourceId: string;
@@ -47,6 +70,35 @@ export const storage = {
     return await store.getItem<Song[]>(KEYS.MASTER_SONGS);
   },
 
+  // Multi-library catalog (Pepeto + independent standalone .mss libraries)
+  async saveLibraries(libraries: RepertoireLibrary[]): Promise<void> {
+    await store.setItem(KEYS.LIBRARIES, libraries);
+  },
+
+  async getLibraries(): Promise<RepertoireLibrary[] | null> {
+    const raw = await store.getItem<RepertoireLibrary[]>(KEYS.LIBRARIES);
+    return Array.isArray(raw) ? raw : null;
+  },
+
+  getActiveLibraryIdSync(): string | null {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      const val = window.localStorage.getItem(LOCAL_ACTIVE_LIBRARY_KEY);
+      return val && val.trim() ? val.trim() : null;
+    } catch {
+      return null;
+    }
+  },
+
+  saveActiveLibraryIdSync(libraryId: string): void {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      window.localStorage.setItem(LOCAL_ACTIVE_LIBRARY_KEY, libraryId || PRIMARY_PEPETO_LIBRARY_ID);
+    } catch {
+      // ignore storage errors
+    }
+  },
+
   // Dynamic color -> singer legend parsed from Excel
   async saveSingerLegend(legend: PepetoSingerLegendItem[]): Promise<void> {
     await store.setItem(KEYS.SINGER_LEGEND, legend);
@@ -57,10 +109,10 @@ export const storage = {
   },
 
   // Synchronous mirror in localStorage (survives instant Android pull-to-refresh & prevents mount race)
-  getCurrentProjectSync(): EventProject | null {
+  getProjectForLibrarySync(libraryId: string): EventProject | null {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return null;
-      const raw = window.localStorage.getItem(LOCAL_PROJECT_MIRROR_KEY);
+      const raw = window.localStorage.getItem(getLibraryMirrorKey(libraryId));
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       return isValidProject(parsed) ? parsed : null;
@@ -69,31 +121,30 @@ export const storage = {
     }
   },
 
-  saveCurrentProjectSync(project: EventProject): void {
+  saveProjectForLibrarySync(libraryId: string, project: EventProject): void {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
-      window.localStorage.setItem(LOCAL_PROJECT_MIRROR_KEY, JSON.stringify(project));
+      window.localStorage.setItem(getLibraryMirrorKey(libraryId), JSON.stringify(project));
     } catch (err) {
       console.warn('Failed to write sync project mirror to localStorage:', err);
     }
   },
 
-  // Active event project (dual-layer: synchronous localStorage + durable IndexedDB)
-  async saveCurrentProject(project: EventProject): Promise<void> {
-    this.saveCurrentProjectSync(project);
-    await store.setItem(KEYS.CURRENT_PROJECT, project);
+  async saveProjectForLibrary(libraryId: string, project: EventProject): Promise<void> {
+    this.saveProjectForLibrarySync(libraryId, project);
+    await store.setItem(getLibraryIdbKey(libraryId), project);
   },
 
-  async getCurrentProject(): Promise<EventProject | null> {
-    const syncProject = this.getCurrentProjectSync();
+  async getProjectForLibrary(libraryId: string): Promise<EventProject | null> {
+    const syncProject = this.getProjectForLibrarySync(libraryId);
     let idbProject: EventProject | null = null;
     try {
-      const rawIdb = await store.getItem<EventProject>(KEYS.CURRENT_PROJECT);
+      const rawIdb = await store.getItem<EventProject>(getLibraryIdbKey(libraryId));
       if (isValidProject(rawIdb)) {
         idbProject = rawIdb;
       }
     } catch (err) {
-      console.warn('Failed to read current project from IndexedDB:', err);
+      console.warn('Failed to read library project from IndexedDB:', err);
     }
 
     if (syncProject && idbProject) {
@@ -102,6 +153,23 @@ export const storage = {
         : idbProject;
     }
     return syncProject || idbProject;
+  },
+
+  getCurrentProjectSync(): EventProject | null {
+    return this.getProjectForLibrarySync(PRIMARY_PEPETO_LIBRARY_ID);
+  },
+
+  saveCurrentProjectSync(project: EventProject): void {
+    this.saveProjectForLibrarySync(PRIMARY_PEPETO_LIBRARY_ID, project);
+  },
+
+  // Active event project (dual-layer: synchronous localStorage + durable IndexedDB)
+  async saveCurrentProject(project: EventProject): Promise<void> {
+    await this.saveProjectForLibrary(PRIMARY_PEPETO_LIBRARY_ID, project);
+  },
+
+  async getCurrentProject(): Promise<EventProject | null> {
+    return await this.getProjectForLibrary(PRIMARY_PEPETO_LIBRARY_ID);
   },
 
   // Workspace pane UI state (which sources are open in Left/Right panes)

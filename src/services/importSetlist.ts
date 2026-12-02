@@ -116,7 +116,8 @@ function getTagText(parent: any, tagName: string): string {
 export function matchSongToMaster(
   rawId: number | undefined,
   rawTitle: string,
-  masterSongs: Song[]
+  masterSongs: Song[],
+  usePepetoAliases: boolean = true
 ): {
   matchedSong?: Song;
   confidence: number;
@@ -129,8 +130,8 @@ export function matchSongToMaster(
   if (rawId !== undefined && rawId > 0) {
     const idCandidate = masterSongs.find((s) => s.id === rawId);
     if (idCandidate) {
-      // Check Lidovky alias dictionary
-      const lidovkyInfo = LIDOVKY_ALIASES[rawId];
+      // Check Lidovky alias dictionary (Pepeto repertoire only)
+      const lidovkyInfo = usePepetoAliases ? LIDOVKY_ALIASES[rawId] : undefined;
       if (lidovkyInfo) {
         return { matchedSong: idCandidate, confidence: 1.0, matchType: 'alias' };
       }
@@ -179,8 +180,8 @@ export function matchSongToMaster(
         }
       }
 
-      // Check Lidovky aliases
-      if (LIDOVKY_ALIASES[master.id]) {
+      // Check Lidovky aliases (Pepeto repertoire only)
+      if (usePepetoAliases && LIDOVKY_ALIASES[master.id]) {
         const visualClean = cleanSongTitle(LIDOVKY_ALIASES[master.id].visualAlias);
         const aliasSim = calculateTitleSimilarity(cleanedInput, visualClean);
         if (aliasSim > score) score = aliasSim;
@@ -210,7 +211,8 @@ export function matchSongToMaster(
 export function importMssText(
   xmlText: string,
   masterSongs: Song[],
-  defaultFileName: string = 'Importovaný setlist'
+  defaultFileName: string = 'Importovaný setlist',
+  usePepetoAliases: boolean = true
 ): ImportResult {
   let parser: any;
   if (typeof window !== 'undefined' && typeof window.DOMParser !== 'undefined') {
@@ -302,7 +304,7 @@ export function importMssText(
       const validId = parsedId !== undefined && !isNaN(parsedId) && parsedId >= 0 ? parsedId : undefined;
 
       // Match against master songs
-      const match = matchSongToMaster(validId, title, masterSongs);
+      const match = matchSongToMaster(validId, title, masterSongs, usePepetoAliases);
 
       if (match.matchedSong) {
         matchedCount++;
@@ -409,7 +411,8 @@ export function importMssText(
 export async function importXlsxBuffer(
   buffer: ArrayBuffer,
   masterSongs: Song[],
-  defaultFileName: string = 'Oleško 22.08.2026.xlsx'
+  defaultFileName: string = 'Oleško 22.08.2026.xlsx',
+  usePepetoAliases: boolean = true
 ): Promise<ImportResult> {
   // 1. Read workbook with SheetJS
   const workbook = XLSX.read(buffer, { type: 'array' });
@@ -531,7 +534,7 @@ export async function importXlsxBuffer(
       totalSongsCount++;
 
       // ROBUST PÁROVÁNÍ PROTI MASTER DATABÁZI
-      const match = matchSongToMaster(rawId, rawTitle, masterSongs);
+      const match = matchSongToMaster(rawId, rawTitle, masterSongs, usePepetoAliases);
 
       if (match.matchedSong) {
         matchedCount++;

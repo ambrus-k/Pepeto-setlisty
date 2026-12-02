@@ -129,6 +129,31 @@ export interface AdminLogEntry {
   details: string;
 }
 
+export const PRIMARY_PEPETO_LIBRARY_ID = 'pepeto-komplet';
+
+export interface RepertoireLibrarySummary {
+  id: string;
+  name: string;
+  sourceFileName: string;
+  songCount: number;
+  usesXlsxSync: boolean;
+  xlsxFileName?: string;
+  isDefault?: boolean;
+}
+
+export interface RepertoireLibrary {
+  id: string;
+  name: string;
+  sourceFileName: string;
+  driveFileId?: string;
+  modifiedTime?: string;
+  usesXlsxSync: boolean;
+  xlsxFileName?: string;
+  isDefault?: boolean;
+  songs: Song[];
+  singerLegend?: PepetoSingerLegendItem[];
+}
+
 export interface ServerDriveStatus {
   serviceAccountConfigured: boolean;
   authMode?: 'oauth2' | 'service_account' | 'none';
@@ -141,6 +166,8 @@ export interface ServerDriveStatus {
   yearFolderIds?: Record<string, string>;
   hasCachedData: boolean;
   totalCachedSongs: number;
+  totalLibraries?: number;
+  librarySummaries?: RepertoireLibrarySummary[];
   lastSyncedAt?: number;
   lastExportedAt?: number;
 }

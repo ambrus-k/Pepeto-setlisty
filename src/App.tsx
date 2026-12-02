@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Song, SetlistGroup, EventProject } from './types';
+import { Song, SetlistGroup, EventProject, RepertoireLibrary, PRIMARY_PEPETO_LIBRARY_ID } from './types';
 import { storage } from './services/storage';
 import {
   generateMssXml,
@@ -55,14 +55,23 @@ function cloneSets(sets: SetlistGroup[]): SetlistGroup[] {
 
 const DEFAULT_LIDOVKY_SONG_IDS = [503, 518, 501, 506, 519, 514, 504, 523, 502];
 
-const DEFAULT_SETS: SetlistGroup[] = [
-  { id: 'set-1', name: 'Set 1', songIds: [] },
-  { id: 'set-2', name: 'Set 2', songIds: [] },
-  { id: 'set-lidovky', name: 'Lidovky', isFixed: true, songIds: [...DEFAULT_LIDOVKY_SONG_IDS], color: '#fef08a' },
-  { id: 'set-zbytek', name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
-];
+function createDefaultSetsForLibrary(isPepeto: boolean): SetlistGroup[] {
+  if (!isPepeto) {
+    return [
+      { id: 'set-1', name: 'Set 1', songIds: [] },
+      { id: 'set-2', name: 'Set 2', songIds: [] },
+      { id: 'set-zbytek', name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
+    ];
+  }
+  return [
+    { id: 'set-1', name: 'Set 1', songIds: [] },
+    { id: 'set-2', name: 'Set 2', songIds: [] },
+    { id: 'set-lidovky', name: 'Lidovky', isFixed: true, songIds: [...DEFAULT_LIDOVKY_SONG_IDS], color: '#fef08a' },
+    { id: 'set-zbytek', name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
+  ];
+}
 
-function createFreshSets(): SetlistGroup[] {
+function createFreshSets(isPepeto: boolean = true): SetlistGroup[] {
   const ts = Date.now();
   const numbered: SetlistGroup[] = Array.from({ length: 9 }, (_, i) => ({
     id: `set-${ts}-${i + 1}`,
@@ -70,6 +79,12 @@ function createFreshSets(): SetlistGroup[] {
     songIds: [],
     isFixed: false,
   }));
+  if (!isPepeto) {
+    return [
+      ...numbered,
+      { id: `set-${ts}-zbytek`, name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
+    ];
+  }
   return [
     ...numbered,
     { id: `set-${ts}-lidovky`, name: 'Lidovky', isFixed: true, songIds: [...DEFAULT_LIDOVKY_SONG_IDS], color: '#fef08a' },
@@ -136,7 +151,7 @@ function buildPaneData(
     };
   }
 
-  const setGroup = sets.find((s) => s.id === sourceId) || sets[0] || DEFAULT_SETS[0];
+  const setGroup = sets.find((s) => s.id === sourceId) || sets[0] || { id: 'set-1', name: 'Set 1', songIds: [] };
   const entries: PaneDisplayRow[] = setGroup.songIds.map((songId, originalIndex) => ({
     rowKey: originalIndex,
     songId,
@@ -186,14 +201,19 @@ function SetlistStudio() {
     [token]
   );
 
-  // Instant synchronous hydration from localStorage mirror (survives Android pull-to-refresh without race condition)
+  // Active library & synchronous hydration from localStorage mirror (survives Android pull-to-refresh without race condition)
+  const initialActiveLibIdRef = useRef<string>(
+    storage.getActiveLibraryIdSync() || PRIMARY_PEPETO_LIBRARY_ID
+  );
   const initialSyncProjectRef = useRef<EventProject | null | undefined>(undefined);
   if (initialSyncProjectRef.current === undefined) {
-    initialSyncProjectRef.current = storage.getCurrentProjectSync();
+    initialSyncProjectRef.current = storage.getProjectForLibrarySync(initialActiveLibIdRef.current);
   }
   const initialUiRef = useRef(storage.getWorkspaceUiSync());
 
-  // App State - event name, event date, setlist groups, and master song database
+  // App State - independent libraries catalog, active library, event metadata, and setlist groups
+  const [libraries, setLibraries] = useState<RepertoireLibrary[]>([]);
+  const [activeLibraryId, setActiveLibraryId] = useState<string>(initialActiveLibIdRef.current);
   const [eventName, setEventName] = useState<string>(
     () => initialSyncProjectRef.current?.eventName ?? ''
   );
@@ -203,9 +223,49 @@ function SetlistStudio() {
   const [sets, setSets] = useState<SetlistGroup[]>(() =>
     initialSyncProjectRef.current?.sets && initialSyncProjectRef.current.sets.length > 0
       ? initialSyncProjectRef.current.sets
-      : DEFAULT_SETS
+      : createDefaultSetsForLibrary(initialActiveLibIdRef.current === PRIMARY_PEPETO_LIBRARY_ID)
   );
-  const [songs, setSongs] = useState<Song[]>([]);
+
+  const activeLibrary = useMemo<RepertoireLibrary | null>(() => {
+    return libraries.find((l) => l.id === activeLibraryId) || libraries[0] || null;
+  }, [libraries, activeLibraryId]);
+
+  const songs = useMemo<Song[]>(() => activeLibrary?.songs || [], [activeLibrary]);
+
+  const latestActiveLibraryIdRef = useRef<string>(activeLibraryId);
+  latestActiveLibraryIdRef.current = activeLibraryId;
+
+  const updateActiveLibrarySongs = useCallback((updater: (prevSongs: Song[]) => Song[]) => {
+    const currentId = latestActiveLibraryIdRef.current;
+    setLibraries((prevLibs) => {
+      let updatedLibs: RepertoireLibrary[];
+      if (prevLibs.length === 0) {
+        const nextSongs = updater([]);
+        updatedLibs = [
+          {
+            id: currentId,
+            name: currentId === PRIMARY_PEPETO_LIBRARY_ID ? 'Pepeto komplet setlist' : 'Knihovna',
+            sourceFileName: `${currentId}.mss`,
+            usesXlsxSync: currentId === PRIMARY_PEPETO_LIBRARY_ID,
+            isDefault: currentId === PRIMARY_PEPETO_LIBRARY_ID,
+            songs: nextSongs,
+          },
+        ];
+      } else {
+        const found = prevLibs.some((l) => l.id === currentId);
+        updatedLibs = prevLibs.map((lib, idx) => {
+          const isTarget = found ? lib.id === currentId : idx === 0;
+          if (!isTarget) return lib;
+          return {
+            ...lib,
+            songs: updater(lib.songs),
+          };
+        });
+      }
+      storage.saveLibraries(updatedLibs).catch(console.error);
+      return updatedLibs;
+    });
+  }, []);
 
   // Total Commander Dual-Pane State
   const [leftSourceId, setLeftSourceId] = useState<string>(
@@ -427,18 +487,18 @@ function SetlistStudio() {
     return leftPaneData.setGroup ? new Set(leftPaneData.setGroup.songIds) : undefined;
   }, [leftPaneData.setGroup]);
 
-  // 1. Initial Load from IndexedDB (reconciles with sync mirror) + automatic background refresh from Google Drive
+  // 1. Initial Load from IndexedDB (reconciles per-library project + multi-library catalog) + automatic background Drive refresh
   useEffect(() => {
     let isCancelled = false;
 
     const loadSavedData = async () => {
+      const mountLibId = initialActiveLibIdRef.current;
       try {
-        // Load saved project FIRST before awaiting songs so there is never a delay or race condition
-        const savedProject = await storage.getCurrentProject();
+        // Load saved project FIRST before awaiting libraries so there is never a delay or race condition
+        const savedProject = await storage.getProjectForLibrary(mountLibId);
         if (!isCancelled && savedProject) {
           const syncUpdatedAt = initialSyncProjectRef.current?.updatedAt || 0;
           const idbUpdatedAt = savedProject.updatedAt || 0;
-          // Apply IndexedDB copy if there was no sync mirror or if IndexedDB is newer
           if (!initialSyncProjectRef.current || idbUpdatedAt > syncUpdatedAt) {
             setEventName(savedProject.eventName || '');
             setEventDate(savedProject.eventDate || '');
@@ -448,7 +508,7 @@ function SetlistStudio() {
                 setLeftSourceId(savedProject.sets[0].id);
               }
             }
-            storage.saveCurrentProjectSync(savedProject);
+            storage.saveProjectForLibrarySync(mountLibId, savedProject);
           }
         }
       } catch (err) {
@@ -460,28 +520,70 @@ function SetlistStudio() {
       }
 
       try {
-        const [savedSongs, savedLegend] = await Promise.all([
+        const [savedLibraries, savedSongs, savedLegend] = await Promise.all([
+          storage.getLibraries(),
           storage.getSongs(),
           storage.getSingerLegend(),
         ]);
 
         if (isCancelled) return;
 
-        if (savedSongs && savedSongs.length > 0) {
+        if (savedLibraries && savedLibraries.length > 0) {
+          const hydratedLibs = savedLibraries.map((lib) =>
+            lib.usesXlsxSync
+              ? {
+                  ...lib,
+                  songs: enrichSongsWithDatabase(lib.songs, undefined, lib.singerLegend || savedLegend),
+                }
+              : lib
+          );
+          setLibraries(hydratedLibs);
+          if (!hydratedLibs.some((l) => l.id === mountLibId)) {
+            const fallbackLib =
+              hydratedLibs.find((l) => l.id === PRIMARY_PEPETO_LIBRARY_ID) || hydratedLibs[0];
+            if (fallbackLib) {
+              setActiveLibraryId(fallbackLib.id);
+              storage.saveActiveLibraryIdSync(fallbackLib.id);
+            }
+          }
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            handleSyncDatabase(true, true);
+          }
+        } else if (savedSongs && savedSongs.length > 0) {
           const enrichedLocal = enrichSongsWithDatabase(savedSongs, undefined, savedLegend);
-          setSongs(enrichedLocal);
+          const migratedLib: RepertoireLibrary = {
+            id: PRIMARY_PEPETO_LIBRARY_ID,
+            name: 'Pepeto komplet setlist',
+            sourceFileName: 'PEPETO_KOMPLET_SETLIST.mss',
+            usesXlsxSync: true,
+            isDefault: true,
+            songs: enrichedLocal,
+            singerLegend: savedLegend && savedLegend.length > 0 ? savedLegend : undefined,
+          };
+          setLibraries([migratedLib]);
+          setActiveLibraryId(PRIMARY_PEPETO_LIBRARY_ID);
+          storage.saveActiveLibraryIdSync(PRIMARY_PEPETO_LIBRARY_ID);
           if (typeof navigator === 'undefined' || navigator.onLine) {
             handleSyncDatabase(true, true);
           }
         } else {
           const bundled = getBundledDatabaseSongs();
           if (bundled.length > 0) {
-            setSongs(bundled);
+            setLibraries([
+              {
+                id: PRIMARY_PEPETO_LIBRARY_ID,
+                name: 'Pepeto komplet setlist',
+                sourceFileName: 'PEPETO_KOMPLET_SETLIST.mss',
+                usesXlsxSync: true,
+                isDefault: true,
+                songs: bundled,
+              },
+            ]);
           }
           handleSyncDatabase(true, false);
         }
       } catch (err) {
-        console.error('Failed to load songs from IndexedDB:', err);
+        console.error('Failed to load libraries from IndexedDB:', err);
       }
     };
 
@@ -491,18 +593,18 @@ function SetlistStudio() {
     };
   }, []);
 
-  // 2. Auto-save current project (synchronous localStorage mirror + IndexedDB), guarded until hydration completes
+  // 2. Auto-save current project per active library (synchronous localStorage mirror + IndexedDB), guarded until hydration completes
   useEffect(() => {
     if (!hasHydratedProjectRef.current) return;
     const project: EventProject = {
-      id: 'current-session',
+      id: `session-${activeLibraryId}`,
       eventName,
       eventDate: eventDate || undefined,
       sets,
       updatedAt: Date.now(),
     };
-    storage.saveCurrentProject(project).catch(console.error);
-  }, [eventName, eventDate, sets]);
+    storage.saveProjectForLibrary(activeLibraryId, project).catch(console.error);
+  }, [activeLibraryId, eventName, eventDate, sets]);
 
   // 2b. Persist pane layout state (which sources are open in Left/Right panes)
   useEffect(() => {
@@ -517,8 +619,9 @@ function SetlistStudio() {
   useEffect(() => {
     const flushNow = () => {
       if (!hasHydratedProjectRef.current) return;
-      storage.saveCurrentProjectSync({
-        id: 'current-session',
+      const libId = latestActiveLibraryIdRef.current;
+      storage.saveProjectForLibrarySync(libId, {
+        id: `session-${libId}`,
         eventName: latestProjectRef.current.eventName,
         eventDate: latestProjectRef.current.eventDate || undefined,
         sets: latestProjectRef.current.sets,
@@ -542,7 +645,7 @@ function SetlistStudio() {
     };
   }, []);
 
-  // 3. Sync Database from Backend API (/api/drive/sync)
+  // 3. Sync Libraries & Database from Backend API (/api/drive/sync)
   const handleSyncDatabase = async (force = true, silent = false) => {
     setIsSyncing(true);
     if (!silent) {
@@ -565,41 +668,138 @@ function SetlistStudio() {
         throw new Error(friendlyMsg);
       }
 
-      if (data.songs && Array.isArray(data.songs) && data.songs.length > 0) {
-        const liveLegend =
-          Array.isArray(data.singerLegend) && data.singerLegend.length > 0
-            ? data.singerLegend
-            : await storage.getSingerLegend();
+      const liveLegend =
+        Array.isArray(data.singerLegend) && data.singerLegend.length > 0
+          ? data.singerLegend
+          : await storage.getSingerLegend();
 
-        const enrichedSongs = enrichSongsWithDatabase(data.songs, data.dbSongs, liveLegend);
-        setSongs(enrichedSongs);
-        await storage.saveSongs(enrichedSongs);
-        if (Array.isArray(data.singerLegend) && data.singerLegend.length > 0) {
-          await storage.saveSingerLegend(data.singerLegend);
+      const incomingRawLibs: RepertoireLibrary[] =
+        Array.isArray(data.libraries) && data.libraries.length > 0
+          ? data.libraries
+          : data.songs && Array.isArray(data.songs) && data.songs.length > 0
+          ? [
+              {
+                id: PRIMARY_PEPETO_LIBRARY_ID,
+                name: 'Pepeto komplet setlist',
+                sourceFileName: 'PEPETO_KOMPLET_SETLIST.mss',
+                usesXlsxSync: true,
+                isDefault: true,
+                songs: data.songs,
+                singerLegend: liveLegend && liveLegend.length > 0 ? liveLegend : undefined,
+              },
+            ]
+          : [];
+
+      if (incomingRawLibs.length > 0) {
+        // Exclusively enrich Pepeto XLSX-paired library; standalone MSS template libraries remain untouched!
+        const finalLibraries = incomingRawLibs.map((lib) => {
+          if (!lib.usesXlsxSync) {
+            return lib;
+          }
+          const libLegend =
+            lib.singerLegend && lib.singerLegend.length > 0 ? lib.singerLegend : liveLegend;
+          return {
+            ...lib,
+            songs: enrichSongsWithDatabase(lib.songs, data.dbSongs, libLegend),
+            singerLegend: libLegend && libLegend.length > 0 ? libLegend : undefined,
+          };
+        });
+
+        setLibraries(finalLibraries);
+        await storage.saveLibraries(finalLibraries);
+
+        const defaultLib =
+          finalLibraries.find((l) => l.id === (data.defaultLibraryId || PRIMARY_PEPETO_LIBRARY_ID)) ||
+          finalLibraries[0];
+
+        if (defaultLib) {
+          await storage.saveSongs(defaultLib.songs);
+          if (defaultLib.singerLegend && defaultLib.singerLegend.length > 0) {
+            await storage.saveSingerLegend(defaultLib.singerLegend);
+          } else if (Array.isArray(data.singerLegend) && data.singerLegend.length > 0) {
+            await storage.saveSingerLegend(data.singerLegend);
+          }
+        }
+
+        // Keep user's current active library if it still exists in the synced catalog
+        const currentId = latestActiveLibraryIdRef.current;
+        if (!finalLibraries.some((l) => l.id === currentId) && defaultLib) {
+          setActiveLibraryId(defaultLib.id);
+          storage.saveActiveLibraryIdSync(defaultLib.id);
+          const restored = await storage.getProjectForLibrary(defaultLib.id);
+          if (restored?.sets && restored.sets.length > 0) {
+            setEventName(restored.eventName || '');
+            setEventDate(restored.eventDate || '');
+            setSets(restored.sets);
+          } else {
+            setEventName('');
+            setEventDate('');
+            setSets(createDefaultSetsForLibrary(defaultLib.usesXlsxSync));
+          }
         }
 
         if (!silent) {
           const sourceNote = data.source === 'google-drive' ? 'z Google Disku' : 'z centrální databáze';
-          const legendNote =
-            Array.isArray(data.singerLegend) && data.singerLegend.length > 0
-              ? ` (legenda: ${data.singerLegend.length} barev)`
-              : '';
-          setSyncMessage(`Úspěšně načteno ${enrichedSongs.length} skladeb ${sourceNote}${legendNote}!`);
-          setTimeout(() => setSyncMessage(null), 4000);
+          if (finalLibraries.length > 1) {
+            setSyncMessage(
+              `Načteno ${finalLibraries.length} knihoven ${sourceNote} (${finalLibraries
+                .map((l) => `${l.name}: ${l.songs.length}`)
+                .join(' • ')})`
+            );
+          } else if (defaultLib) {
+            const legendNote =
+              Array.isArray(data.singerLegend) && data.singerLegend.length > 0
+                ? ` (legenda: ${data.singerLegend.length} barev)`
+                : '';
+            setSyncMessage(
+              `Úspěšně načteno ${defaultLib.songs.length} skladeb ${sourceNote}${legendNote}!`
+            );
+          }
+          setTimeout(() => setSyncMessage(null), 5000);
         }
       }
     } catch (err: any) {
       console.error('Sync failed:', err);
-      const [localSongs, savedLegend] = await Promise.all([
+      const [savedLibs, localSongs, savedLegend] = await Promise.all([
+        storage.getLibraries(),
         storage.getSongs(),
         storage.getSingerLegend(),
       ]);
-      if (localSongs && localSongs.length > 0) {
-        setSongs(enrichSongsWithDatabase(localSongs, undefined, savedLegend));
+      if (savedLibs && savedLibs.length > 0) {
+        setLibraries(
+          savedLibs.map((lib) =>
+            lib.usesXlsxSync
+              ? {
+                  ...lib,
+                  songs: enrichSongsWithDatabase(lib.songs, undefined, lib.singerLegend || savedLegend),
+                }
+              : lib
+          )
+        );
+      } else if (localSongs && localSongs.length > 0) {
+        setLibraries([
+          {
+            id: PRIMARY_PEPETO_LIBRARY_ID,
+            name: 'Pepeto komplet setlist',
+            sourceFileName: 'PEPETO_KOMPLET_SETLIST.mss',
+            usesXlsxSync: true,
+            isDefault: true,
+            songs: enrichSongsWithDatabase(localSongs, undefined, savedLegend),
+          },
+        ]);
       } else {
         const bundled = getBundledDatabaseSongs();
         if (bundled.length > 0) {
-          setSongs(bundled);
+          setLibraries([
+            {
+              id: PRIMARY_PEPETO_LIBRARY_ID,
+              name: 'Pepeto komplet setlist',
+              sourceFileName: 'PEPETO_KOMPLET_SETLIST.mss',
+              usesXlsxSync: true,
+              isDefault: true,
+              songs: bundled,
+            },
+          ]);
         }
       }
       if (!silent) {
@@ -610,6 +810,80 @@ function SetlistStudio() {
       setIsSyncing(false);
     }
   };
+
+  // 3b. Switch between independent repertoire libraries cleanly (per-library project state)
+  const handleSwitchLibrary = useCallback(
+    (nextLibraryId: string, keepLibraryOnPane?: PaneSide) => {
+      const targetLib = libraries.find((l) => l.id === nextLibraryId);
+      if (!targetLib || nextLibraryId === activeLibraryId) return;
+
+      // Flush current library's work immediately before switching
+      const prevProject: EventProject = {
+        id: `session-${activeLibraryId}`,
+        eventName: latestProjectRef.current.eventName,
+        eventDate: latestProjectRef.current.eventDate || undefined,
+        sets: cloneSets(latestProjectRef.current.sets),
+        updatedAt: Date.now(),
+      };
+      storage.saveProjectForLibrary(activeLibraryId, prevProject).catch(console.error);
+
+      // Hydrate target library's saved project (or fresh sets for that library type)
+      const syncProj = storage.getProjectForLibrarySync(nextLibraryId);
+      const nextSets =
+        syncProj?.sets && syncProj.sets.length > 0
+          ? cloneSets(syncProj.sets)
+          : createDefaultSetsForLibrary(targetLib.usesXlsxSync);
+
+      latestActiveLibraryIdRef.current = nextLibraryId;
+      setActiveLibraryId(nextLibraryId);
+      storage.saveActiveLibraryIdSync(nextLibraryId);
+
+      setEventName(syncProj?.eventName || '');
+      setEventDate(syncProj?.eventDate || '');
+      setSets(nextSets);
+
+      setUndoStack([]);
+      setRedoStack([]);
+      setLeftSelection(new Set());
+      setRightSelection(new Set());
+      setLeftFilter(DEFAULT_SONG_FILTER);
+      setRightFilter(DEFAULT_SONG_FILTER);
+      setPairingSong(null);
+      setInspectedSong(null);
+      lastClickedVisibleIdxRef.current = { left: null, right: null };
+
+      const firstSetId = nextSets[0]?.id || 'library';
+      if (keepLibraryOnPane === 'left') {
+        setLeftSourceId('library');
+        setRightSourceId(firstSetId);
+      } else {
+        setLeftSourceId(firstSetId);
+        setRightSourceId('library');
+      }
+
+      // Async IDB check in case IndexedDB copy for target library is newer than localStorage mirror
+      storage
+        .getProjectForLibrary(nextLibraryId)
+        .then((idbProj) => {
+          if (latestActiveLibraryIdRef.current !== nextLibraryId || !idbProj) return;
+          const syncUpdatedAt = syncProj?.updatedAt || 0;
+          if (!syncProj || (idbProj.updatedAt || 0) > syncUpdatedAt) {
+            setEventName(idbProj.eventName || '');
+            setEventDate(idbProj.eventDate || '');
+            if (idbProj.sets && idbProj.sets.length > 0) {
+              setSets(cloneSets(idbProj.sets));
+            }
+          }
+        })
+        .catch(console.error);
+
+      showSuccess(
+        `Přepnuto na knihovnu „${targetLib.name}“ (${formatCzechSongCount(targetLib.songs.length)}).`,
+        targetLib.usesXlsxSync ? 'Knihovna s XLSX synchronizací' : 'Samostatná MSS knihovna'
+      );
+    },
+    [libraries, activeLibraryId, showSuccess]
+  );
 
   // 4. Process offline export queue automatically when back online
   useEffect(() => {
@@ -1163,7 +1437,7 @@ function SetlistStudio() {
   const detailTargetSet = useMemo(() => {
     if (targetData.setGroup) return targetData.setGroup;
     if (activeData.setGroup) return activeData.setGroup;
-    return sets[0] || DEFAULT_SETS[0];
+    return sets[0] || { id: 'set-1', name: 'Set 1', songIds: [] };
   }, [targetData.setGroup, activeData.setGroup, sets]);
 
   const handleAddSongFromDetailModal = (song: Song) => {
@@ -1214,10 +1488,11 @@ function SetlistStudio() {
     showSuccess('Změny setlistů byly uloženy.');
   };
 
-  // Start fresh: clear main event name & date and create Set 1..9 + Lidovky (default songs) + Zbytek
+  // Start fresh: clear main event name & date and create fresh sets for active library
   const handleStartFresh = () => {
     recordHistory('Začít znovu');
-    const freshSets = createFreshSets();
+    const isPepeto = activeLibrary ? activeLibrary.usesXlsxSync : activeLibraryId === PRIMARY_PEPETO_LIBRARY_ID;
+    const freshSets = createFreshSets(isPepeto);
     setEventName('');
     setEventDate('');
     setSets(freshSets);
@@ -1226,7 +1501,11 @@ function SetlistStudio() {
     setLeftSelection(new Set());
     setRightSelection(new Set());
     lastClickedVisibleIdxRef.current = { left: null, right: null };
-    showSuccess('Nový projekt připraven (Set 1–9, Lidovky, Zbytek). Změnu lze vrátit šipkou Zpět.');
+    showSuccess(
+      isPepeto
+        ? 'Nový projekt připraven (Set 1–9, Lidovky, Zbytek). Změnu lze vrátit šipkou Zpět.'
+        : 'Nový projekt připraven (Set 1–9, Zbytek). Změnu lze vrátit šipkou Zpět.'
+    );
   };
 
   // Total Commander Keyboard Shortcuts (when no modal is open & focus not in an input)
@@ -1316,14 +1595,12 @@ function SetlistStudio() {
     setEventDate(result.eventDate || '');
 
     if (result.newSongs && result.newSongs.length > 0) {
-      setSongs((prevSongs) => {
+      updateActiveLibrarySongs((prevSongs) => {
         const songMap = new Map(prevSongs.map((s) => [s.id, s]));
         for (const s of result.newSongs) {
           songMap.set(s.id, s);
         }
-        const updated = Array.from(songMap.values());
-        storage.saveSongs(updated).catch(console.error);
-        return updated;
+        return Array.from(songMap.values());
       });
     }
 
@@ -1344,20 +1621,20 @@ function SetlistStudio() {
     try {
       const fileName = file.name;
       const lower = fileName.toLowerCase();
+      const usePepetoAliases = Boolean(activeLibrary?.usesXlsxSync);
 
       let currentSongs = songs;
       if (currentSongs.length === 0) {
         const saved = await storage.getSongs();
-        if (saved && saved.length > 0) {
+        if (saved && saved.length > 0 && usePepetoAliases) {
           currentSongs = saved;
-          setSongs(saved);
         }
       }
 
       let result: ImportResult;
       if (lower.endsWith('.mss') || lower.endsWith('.xml')) {
         const text = await file.text();
-        result = importMssText(text, currentSongs, fileName);
+        result = importMssText(text, currentSongs, fileName, usePepetoAliases);
       } else if (
         lower.endsWith('.xlsx') ||
         lower.endsWith('.xls') ||
@@ -1365,7 +1642,7 @@ function SetlistStudio() {
         file.type.includes('excel')
       ) {
         const buffer = await file.arrayBuffer();
-        result = await importXlsxBuffer(buffer, currentSongs, fileName);
+        result = await importXlsxBuffer(buffer, currentSongs, fileName, usePepetoAliases);
       } else {
         throw new Error('Nepodporovaný typ souboru. Zvolte soubor .mss (XML) nebo .xlsx (Excel).');
       }
@@ -1380,22 +1657,21 @@ function SetlistStudio() {
   // 5b. Load an existing .mss setlist from Google Drive for Admin editing & overwrite
   const handleLoadDriveSetlist = async (mssXml: string, fileName: string) => {
     try {
+      const usePepetoAliases = Boolean(activeLibrary?.usesXlsxSync);
       let currentSongs = songs;
-      if (currentSongs.length === 0) {
+      if (currentSongs.length === 0 && usePepetoAliases) {
         const saved = await storage.getSongs();
         if (saved && saved.length > 0) {
           currentSongs = saved;
-          setSongs(saved);
         } else {
           const bundled = getBundledDatabaseSongs();
           if (bundled.length > 0) {
             currentSongs = bundled;
-            setSongs(bundled);
           }
         }
       }
 
-      const result = importMssText(mssXml, currentSongs, fileName);
+      const result = importMssText(mssXml, currentSongs, fileName, usePepetoAliases);
       await handleApplyImport(result);
       showSuccess(
         `Setlist „${fileName}“ byl načten z Google Disku. Po úpravě jej můžete přes Export MSS na Disk přepsat.`,
@@ -1419,7 +1695,7 @@ function SetlistStudio() {
     );
 
     if (tempId < 0) {
-      setSongs((prev) => prev.filter((s) => s.id !== tempId));
+      updateActiveLibrarySongs((prev) => prev.filter((s) => s.id !== tempId));
     }
 
     showSuccess(
@@ -1862,8 +2138,11 @@ function SetlistStudio() {
         </div>
       )}
 
-      {/* Row 2: Horizontally Scrollable Single-Line Setlist Tabs */}
+      {/* Row 2: Horizontally Scrollable Single-Line Library Switcher + Setlist Tabs */}
       <SetTabs
+        libraries={libraries}
+        activeLibraryId={activeLibraryId}
+        onSelectLibrary={(id) => handleSwitchLibrary(id)}
         sets={sets}
         leftSourceId={resolvedLeftSourceId}
         rightSourceId={resolvedRightSourceId}
@@ -1930,6 +2209,8 @@ function SetlistStudio() {
             side="left"
             isActive={activePane === 'left'}
             sourceId={resolvedLeftSourceId}
+            libraries={libraries}
+            activeLibraryId={activeLibraryId}
             allSets={sets}
             totalLibraryCount={songs.length}
             totalSourceCount={leftPaneData.totalCount}
@@ -1942,6 +2223,7 @@ function SetlistStudio() {
             assignedSongIds={assignedSongIds}
             onActivate={() => setActivePane('left')}
             onChangeSource={(id) => handleChangePaneSource('left', id)}
+            onSelectLibrary={(libId) => handleSwitchLibrary(libId, 'left')}
             onToggleRow={(rowKey, visibleIndex, isShiftKey) =>
               handleToggleRow('left', rowKey, visibleIndex, isShiftKey)
             }
@@ -1956,6 +2238,8 @@ function SetlistStudio() {
             side="right"
             isActive={activePane === 'right'}
             sourceId={resolvedRightSourceId}
+            libraries={libraries}
+            activeLibraryId={activeLibraryId}
             allSets={sets}
             totalLibraryCount={songs.length}
             totalSourceCount={rightPaneData.totalCount}
@@ -1968,6 +2252,7 @@ function SetlistStudio() {
             assignedSongIds={assignedSongIds}
             onActivate={() => setActivePane('right')}
             onChangeSource={(id) => handleChangePaneSource('right', id)}
+            onSelectLibrary={(libId) => handleSwitchLibrary(libId, 'right')}
             onToggleRow={(rowKey, visibleIndex, isShiftKey) =>
               handleToggleRow('right', rowKey, visibleIndex, isShiftKey)
             }
@@ -1990,6 +2275,8 @@ function SetlistStudio() {
           onTriggerSync={handleSyncDatabase}
           isSyncing={isSyncing}
           totalSongs={songs.length}
+          libraries={libraries}
+          activeLibraryId={activeLibraryId}
           onLoadDriveSetlist={handleLoadDriveSetlist}
         />
       )}
@@ -2044,6 +2331,7 @@ function SetlistStudio() {
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         masterSongs={songs}
+        usePepetoAliases={Boolean(activeLibrary?.usesXlsxSync)}
         onApplyImport={handleApplyImport}
       />
 

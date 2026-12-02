@@ -21,8 +21,9 @@ import {
   FileEdit,
   Lock,
   ShieldAlert,
+  Library,
 } from 'lucide-react';
-import { AdminLogEntry, ServerDriveStatus } from '../types';
+import { AdminLogEntry, RepertoireLibrary, ServerDriveStatus } from '../types';
 import { useAuth } from '../context/AuthContext';
 
 interface AdminPanelModalProps {
@@ -31,6 +32,8 @@ interface AdminPanelModalProps {
   onTriggerSync: (force: boolean) => Promise<void>;
   isSyncing: boolean;
   totalSongs: number;
+  libraries?: RepertoireLibrary[];
+  activeLibraryId?: string;
   onLoadDriveSetlist?: (mssXml: string, fileName: string) => void | Promise<void>;
 }
 
@@ -84,6 +87,8 @@ interface TestReport {
     hasXlsxFile: boolean;
     mssFileName?: string;
     xlsxFileName?: string;
+    mssFiles?: string[];
+    additionalLibraryFiles?: string[];
     error?: string;
   };
   osaFolder?: {
@@ -116,6 +121,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onTriggerSync,
   isSyncing,
   totalSongs,
+  libraries = [],
+  activeLibraryId,
   onLoadDriveSetlist,
 }) => {
   const { token, isAdminTokenVerified } = useAuth();
@@ -478,7 +485,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       <span>Vynucená synchronizace hlavní databáze</span>
                     </h3>
                     <p className="text-xs text-slate-300 mt-0.5">
-                      Stáhne a spáruje soubory <code className="text-indigo-300 bg-slate-900 px-1 py-0.5 rounded">PEPETO_KOMPLET_SETLIST.mss</code> a <code className="text-indigo-300 bg-slate-900 px-1 py-0.5 rounded">PEPETA_KOMPLET.xlsx</code> ze zadané složky.
+                      Stáhne a spáruje výhradně <code className="text-indigo-300 bg-slate-900 px-1 py-0.5 rounded">PEPETO_KOMPLET_SETLIST.mss</code> + <code className="text-indigo-300 bg-slate-900 px-1 py-0.5 rounded">Seznam not Pepeta komplet.xlsx</code>. Všechny ostatní <code className="text-indigo-300 bg-slate-900 px-1 py-0.5 rounded">.mss</code> soubory ve složce vytvoří samostatné přepínatelné knihovny bez XLSX párování.
                     </p>
                   </div>
 
@@ -601,11 +608,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span>XLSX soubor:</span>
+                        <span>XLSX soubor (jen Pepeto):</span>
                         <span className={testReport.dataFolder.hasXlsxFile ? 'text-emerald-400 font-bold' : 'text-rose-400'}>
                           {testReport.dataFolder.hasXlsxFile ? testReport.dataFolder.xlsxFileName : 'Nenalezen'}
                         </span>
                       </div>
+                      {testReport.dataFolder.additionalLibraryFiles && testReport.dataFolder.additionalLibraryFiles.length > 0 && (
+                        <div className="pt-1 border-t border-slate-700/50">
+                          <span className="text-slate-400 block">Další MSS šablony ({testReport.dataFolder.additionalLibraryFiles.length}):</span>
+                          <span className="text-indigo-300 font-semibold break-all">
+                            {testReport.dataFolder.additionalLibraryFiles.join(', ')}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -682,6 +697,60 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     </span>
                   ))}
                 </div>
+              </div>
+
+              {/* Loaded Repertoire Libraries Summary Card */}
+              <div className="p-3.5 rounded-xl bg-slate-800/60 border border-slate-700 text-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <Library className="w-4 h-4 text-indigo-400" />
+                    <span>Knihovny repertoáru z MobileSheets_data ({libraries.length})</span>
+                  </span>
+                </div>
+                {libraries.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">
+                    Zatím nebyla načtena žádná knihovna. Spusťte synchronizaci výše.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {libraries.map((lib) => {
+                      const isCurrent = lib.id === activeLibraryId;
+                      return (
+                        <div
+                          key={lib.id}
+                          className={`rounded-lg border px-2.5 py-2 flex items-start justify-between gap-2 ${
+                            isCurrent
+                              ? 'bg-indigo-950/40 border-indigo-500/60'
+                              : 'bg-slate-900/70 border-slate-700/80'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate flex items-center gap-1.5">
+                              <span className="truncate">{lib.name}</span>
+                              {isCurrent && (
+                                <span className="px-1.5 py-0.2 rounded bg-indigo-600 text-[10px] text-white font-bold shrink-0">
+                                  Aktivní
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {lib.sourceFileName} • <strong className="text-slate-200">{lib.songs.length} skladeb</strong>
+                            </div>
+                          </div>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 border ${
+                              lib.usesXlsxSync
+                                ? 'bg-emerald-950/70 border-emerald-700/70 text-emerald-300'
+                                : 'bg-slate-800 border-slate-600 text-slate-300'
+                            }`}
+                          >
+                            {lib.usesXlsxSync ? 'XLSX párování' : 'MSS předloha'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}

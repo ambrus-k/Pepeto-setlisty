@@ -29,7 +29,7 @@ import {
   ListMusic,
   X,
 } from 'lucide-react';
-import { SetlistGroup, Song } from '../types';
+import { RepertoireLibrary, SetlistGroup, Song } from '../types';
 import { cleanTitleForPdf } from '../services/exportGenerator';
 import { PaneSide } from './SetTabs';
 
@@ -44,6 +44,8 @@ interface CommanderPaneProps {
   side: PaneSide;
   isActive: boolean;
   sourceId: string; // 'library' | set.id
+  libraries: RepertoireLibrary[];
+  activeLibraryId: string;
   allSets: SetlistGroup[];
   totalLibraryCount: number;
   totalSourceCount: number;
@@ -57,6 +59,7 @@ interface CommanderPaneProps {
 
   onActivate: () => void;
   onChangeSource: (newSourceId: string) => void;
+  onSelectLibrary?: (libraryId: string) => void;
   onToggleRow: (rowKey: number, visibleIndex: number, isShiftKey: boolean) => void;
   onReorderSong?: (oldIndex: number, newIndex: number) => void;
   onOpenManualPair?: (song: Song) => void;
@@ -342,6 +345,8 @@ export const CommanderPane: React.FC<CommanderPaneProps> = ({
   side,
   isActive,
   sourceId,
+  libraries,
+  activeLibraryId,
   allSets,
   totalLibraryCount,
   totalSourceCount,
@@ -354,6 +359,7 @@ export const CommanderPane: React.FC<CommanderPaneProps> = ({
   assignedSongIds,
   onActivate,
   onChangeSource,
+  onSelectLibrary,
   onToggleRow,
   onReorderSong,
   onOpenManualPair,
@@ -361,6 +367,7 @@ export const CommanderPane: React.FC<CommanderPaneProps> = ({
   onSyncDatabase,
 }) => {
   const isLibrary = sourceId === 'library';
+  const activeLibrary = libraries.find((l) => l.id === activeLibraryId) || libraries[0];
   const totalMinutes = !isLibrary ? Math.round(totalSourceCount * 3.75) : 0;
 
   const sensors = useSensors(
@@ -436,18 +443,34 @@ export const CommanderPane: React.FC<CommanderPaneProps> = ({
             aria-label={side === 'left' ? 'Zdroj levého okna' : 'Zdroj pravého okna'}
             value={sourceId}
             onChange={(e) => {
+              const val = e.target.value;
               onActivate();
-              onChangeSource(e.target.value);
+              if (val.startsWith('switch-library:')) {
+                const targetLibId = val.slice('switch-library:'.length);
+                onSelectLibrary?.(targetLibId);
+                return;
+              }
+              onChangeSource(val);
             }}
             className={`flex-1 min-w-0 max-w-xs rounded-lg px-2 py-1 text-xs sm:text-sm font-bold focus:outline-none focus:ring-2 cursor-pointer transition truncate ${
               isActive
-                ? 'bg-white/15 hover:bg-white/25 text-white border border-white/25 focus:ring-white/60 [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-white'
+                ? 'bg-white/15 hover:bg-white/25 text-white border border-white/25 focus:ring-white/60 [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-white [&>optgroup]:bg-white [&>optgroup]:text-slate-700 dark:[&>optgroup]:bg-slate-900 dark:[&>optgroup]:text-slate-300'
                 : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 focus:ring-indigo-500'
             }`}
           >
             <option value="library">
-              Knihovna skladeb ({totalLibraryCount})
+              Knihovna: {activeLibrary?.name || 'Pepeto komplet setlist'} ({totalLibraryCount})
             </option>
+            {libraries.length > 1 && onSelectLibrary && (
+              <optgroup label="Přepnout knihovnu">
+                {libraries.map((lib) => (
+                  <option key={lib.id} value={`switch-library:${lib.id}`}>
+                    {lib.id === activeLibraryId ? '✓ ' : ''}
+                    {lib.name} ({lib.songs.length}) [{lib.usesXlsxSync ? 'XLSX' : 'MSS'}]
+                  </option>
+                ))}
+              </optgroup>
+            )}
             <optgroup label="Setlisty">
               {allSets.map((set) => (
                 <option key={set.id} value={set.id}>
