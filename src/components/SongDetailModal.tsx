@@ -11,7 +11,7 @@ import {
   Mic,
   Activity,
 } from 'lucide-react';
-import { Song } from '../types';
+import { PRIMARY_PEPETO_LIBRARY_ID, Song, getSongDisplayNumber } from '../types';
 import { cleanTitleForPdf } from '../services/exportGenerator';
 import { hasRichMetadata } from '../services/songEnricher';
 
@@ -68,7 +68,8 @@ export const SongDetailModal: React.FC<SongDetailModalProps> = ({
 
   if (!song) return null;
 
-  const displayTitle = song.cleanTitle || cleanTitleForPdf(song.pdf_title, song.id);
+  const displayNumber = getSongDisplayNumber(song);
+  const displayTitle = song.cleanTitle || cleanTitleForPdf(song.pdf_title, displayNumber);
   const rich = hasRichMetadata(song);
   const singerName = song.pepeto?.singer || 'Neuvedeno';
   const isCommonlyPlayed = song.pepeto?.isCommonlyPlayed;
@@ -91,8 +92,13 @@ export const SongDetailModal: React.FC<SongDetailModalProps> = ({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-indigo-950/90 border border-indigo-700/70 text-indigo-300">
-                #{song.id}
+                #{displayNumber}
               </span>
+              {song.libraryName && song.libraryId !== PRIMARY_PEPETO_LIBRARY_ID && (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+                  {song.libraryName}
+                </span>
+              )}
 
               <span
                 className="text-xs font-bold px-2 py-0.5 rounded border border-black/15 inline-flex items-center gap-1"

@@ -2,6 +2,7 @@ import type { jsPDF as JsPdfType } from 'jspdf';
 import * as jspdfModule from 'jspdf';
 import * as autoTableModule from 'jspdf-autotable';
 import type { SetlistGroup, Song } from '../types/index.ts';
+import { getSongDisplayNumber } from '../types/index.ts';
 import { CZECH_FONT_BOLD_BASE64, CZECH_FONT_REGULAR_BASE64 } from './czechFontBase64';
 import { composeEventFileBaseName, formatCzechDate } from '../utils/eventMetadata.ts';
 
@@ -160,7 +161,7 @@ export function generateMssXml(
         xml += `    <Song>\n`;
         xml += `      <Title>${title}</Title>\n`;
         if (song.mss_songId !== null && song.id >= 0) {
-          xml += `      <SongId>${song.mss_songId ?? song.id}</SongId>\n`;
+          xml += `      <SongId>${song.mss_songId ?? song.catalogNumber ?? song.id}</SongId>\n`;
         }
         xml += `      <FileName>${fileName}</FileName>\n`;
         xml += `      <FileType>${fileType}</FileType>\n`;
@@ -247,9 +248,10 @@ export async function generatePdf(
       // For Lidovky: if 9 items, insert blank separator rows after row 3 and row 6
       set.songIds.forEach((songId, idx) => {
         const song = songsMap.get(songId);
-        const displayId = song ? (song.id < 0 ? '?' : String(song.id)) : (songId < 0 ? '?' : String(songId));
+        const num = song ? getSongDisplayNumber(song) : songId;
+        const displayId = num < 0 ? '?' : String(num);
         const cleanTitle = song
-          ? cleanTitleForPdf(song.pdf_title, song.id)
+          ? cleanTitleForPdf(song.pdf_title, num)
           : (songId < 0 ? 'Neznámá skladba' : `Skladba #${songId}`);
         rows.push({
           id: displayId,
@@ -263,9 +265,10 @@ export async function generatePdf(
     } else {
       rows = set.songIds.map((songId) => {
         const song = songsMap.get(songId);
-        const displayId = song ? (song.id < 0 ? '?' : String(song.id)) : (songId < 0 ? '?' : String(songId));
+        const num = song ? getSongDisplayNumber(song) : songId;
+        const displayId = num < 0 ? '?' : String(num);
         const cleanTitle = song
-          ? cleanTitleForPdf(song.pdf_title, song.id)
+          ? cleanTitleForPdf(song.pdf_title, num)
           : (songId < 0 ? 'Neznámá skladba' : `Skladba #${songId}`);
         return {
           id: displayId,

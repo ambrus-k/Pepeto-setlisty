@@ -18,7 +18,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { downloadFile, cleanTitleForPdf } from '../services/exportGenerator';
-import { SetlistGroup, Song, UserRole } from '../types';
+import { SetlistGroup, Song, UserRole, getSongDisplayNumber } from '../types';
 import { EventDatePicker } from './EventDatePicker';
 import {
   composeEventFileBaseName,
@@ -190,9 +190,10 @@ export const ExportModal: React.FC<Props> = ({
     if (isLidovky) {
       currentPreviewSet.songIds.forEach((songId, idx) => {
         const song = songsMap.get(songId);
-        const displayId = song ? (song.id < 0 ? '?' : String(song.id)) : (songId < 0 ? '?' : String(songId));
+        const num = song ? getSongDisplayNumber(song) : songId;
+        const displayId = num < 0 ? '?' : String(num);
         const cleanTitle = song
-          ? cleanTitleForPdf(song.pdf_title, song.id)
+          ? cleanTitleForPdf(song.pdf_title, num)
           : (songId < 0 ? 'Neznámá skladba' : `Skladba #${songId}`);
         rows.push({
           id: displayId,
@@ -206,9 +207,10 @@ export const ExportModal: React.FC<Props> = ({
     } else {
       currentPreviewSet.songIds.forEach((songId) => {
         const song = songsMap.get(songId);
-        const displayId = song ? (song.id < 0 ? '?' : String(song.id)) : (songId < 0 ? '?' : String(songId));
+        const num = song ? getSongDisplayNumber(song) : songId;
+        const displayId = num < 0 ? '?' : String(num);
         const cleanTitle = song
-          ? cleanTitleForPdf(song.pdf_title, song.id)
+          ? cleanTitleForPdf(song.pdf_title, num)
           : (songId < 0 ? 'Neznámá skladba' : `Skladba #${songId}`);
         rows.push({
           id: displayId,

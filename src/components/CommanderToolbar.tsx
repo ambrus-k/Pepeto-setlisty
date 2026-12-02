@@ -24,8 +24,10 @@ import {
   Sparkles,
   Zap,
   AlertTriangle,
+  Library,
+  Check,
 } from 'lucide-react';
-import { Song } from '../types';
+import { RepertoireLibrary, Song } from '../types';
 import { PaneSide } from './SetTabs';
 import {
   SongFilterState,
@@ -39,6 +41,7 @@ import {
   SortOption,
   CategoryFilterKey,
   countActiveFilters,
+  isDefaultLibrarySelection,
 } from '../utils/songFilters';
 
 interface CommanderToolbarProps {
@@ -86,6 +89,13 @@ interface CommanderToolbarProps {
   onResetFilters: () => void;
   categoryOptions: { key: CategoryFilterKey; label: string; count: number }[];
   singers: string[];
+
+  // Multi-select Library Filter
+  libraries: RepertoireLibrary[];
+  selectedLibraryIds: string[];
+  onToggleLibrary: (libraryId: string) => void;
+  onSelectOnlyDefaultLibrary: () => void;
+  onSelectAllLibraries: () => void;
 }
 
 export const CommanderToolbar: React.FC<CommanderToolbarProps> = ({
@@ -127,11 +137,18 @@ export const CommanderToolbar: React.FC<CommanderToolbarProps> = ({
   onResetFilters,
   categoryOptions,
   singers,
+  libraries,
+  selectedLibraryIds,
+  onToggleLibrary,
+  onSelectOnlyDefaultLibrary,
+  onSelectAllLibraries,
 }) => {
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const filtersContainerRef = useRef<HTMLDivElement>(null);
 
-  const activeFilterCount = countActiveFilters(filter);
+  const hasNonDefaultLibraryFilter =
+    libraries.length > 0 && !isDefaultLibrarySelection(selectedLibraryIds);
+  const activeFilterCount = countActiveFilters(filter) + (hasNonDefaultLibraryFilter ? 1 : 0);
   const isEnergyFilterActive = filter.energyMin !== null || filter.energyMax !== null;
   const isGoingRight = activePane === 'left';
 
@@ -515,6 +532,95 @@ export const CommanderToolbar: React.FC<CommanderToolbarProps> = ({
                 >
                   <X className="w-4 h-4" />
                 </button>
+              </div>
+            </div>
+
+            {/* 0. Knihovny repertoáru (Multi-select; výchozí je Pepeto komplet setlist synchronizovaný s Excelem) */}
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <Library className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>Knihovny repertoáru</span>
+                  <span className="text-[0.6875rem] font-normal text-slate-500 dark:text-slate-400">
+                    (lze zapnout jednu i více najednou)
+                  </span>
+                </span>
+                {libraries.length > 1 && (
+                  <div className="flex items-center gap-2 text-[0.6875rem]">
+                    {hasNonDefaultLibraryFilter && (
+                      <button
+                        type="button"
+                        onClick={onSelectOnlyDefaultLibrary}
+                        className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                      >
+                        Jen Pepeto (XLSX)
+                      </button>
+                    )}
+                    {selectedLibraryIds.length < libraries.length && (
+                      <button
+                        type="button"
+                        onClick={onSelectAllLibraries}
+                        className="font-semibold text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                      >
+                        Vybrat vše ({libraries.length})
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {libraries.map((lib) => {
+                  const isChecked = selectedLibraryIds.includes(lib.id);
+                  const isLastChecked = isChecked && selectedLibraryIds.length === 1;
+                  return (
+                    <button
+                      key={lib.id}
+                      type="button"
+                      onClick={() => onToggleLibrary(lib.id)}
+                      aria-pressed={isChecked}
+                      title={
+                        isLastChecked
+                          ? 'Alespoň jedna knihovna musí zůstat vybraná'
+                          : lib.usesXlsxSync
+                          ? `${lib.name} — synchronizováno s ${lib.xlsxFileName || 'Seznam not Pepeta komplet.xlsx'}`
+                          : `${lib.name} — samostatný MSS soubor (${lib.sourceFileName}) bez Excelu`
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold border transition cursor-pointer ${
+                        isChecked
+                          ? 'bg-indigo-600 border-indigo-500 text-white shadow-xs'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                          isChecked
+                            ? 'bg-white text-indigo-700 border-white'
+                            : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        {isChecked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </span>
+                      <span className="truncate max-w-[13rem]">{lib.name}</span>
+                      <span className={isChecked ? 'text-indigo-100 font-mono' : 'text-slate-500 dark:text-slate-400 font-mono'}>
+                        ({lib.songs.length})
+                      </span>
+                      <span
+                        className={`rounded px-1 py-0.2 text-[0.5625rem] font-extrabold uppercase tracking-wider shrink-0 ${
+                          lib.usesXlsxSync
+                            ? isChecked
+                              ? 'bg-emerald-400 text-slate-950'
+                              : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
+                            : isChecked
+                            ? 'bg-indigo-800 text-indigo-100'
+                            : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {lib.usesXlsxSync ? 'XLSX' : 'MSS'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

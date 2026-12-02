@@ -28,6 +28,7 @@ const KEYS = {
 const LOCAL_PROJECT_MIRROR_KEY = 'pepeto_current_project_v1';
 const LOCAL_WORKSPACE_UI_KEY = 'pepeto_workspace_ui_v1';
 const LOCAL_ACTIVE_LIBRARY_KEY = 'pepeto_active_library_id_v1';
+const LOCAL_SELECTED_LIBRARIES_KEY = 'pepeto_selected_library_ids_v1';
 
 function getLibraryMirrorKey(libraryId: string): string {
   if (!libraryId || libraryId === PRIMARY_PEPETO_LIBRARY_ID) {
@@ -94,6 +95,35 @@ export const storage = {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
       window.localStorage.setItem(LOCAL_ACTIVE_LIBRARY_KEY, libraryId || PRIMARY_PEPETO_LIBRARY_ID);
+    } catch {
+      // ignore storage errors
+    }
+  },
+
+  getSelectedLibraryIdsSync(): string[] | null {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      const raw = window.localStorage.getItem(LOCAL_SELECTED_LIBRARIES_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const clean = parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+        return clean.length > 0 ? clean : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  saveSelectedLibraryIdsSync(ids: string[]): void {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      const clean = ids.filter((id) => typeof id === 'string' && id.trim().length > 0);
+      window.localStorage.setItem(
+        LOCAL_SELECTED_LIBRARIES_KEY,
+        JSON.stringify(clean.length > 0 ? clean : [PRIMARY_PEPETO_LIBRARY_ID])
+      );
     } catch {
       // ignore storage errors
     }

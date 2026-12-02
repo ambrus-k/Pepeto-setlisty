@@ -1527,7 +1527,11 @@ export async function syncMasterSongsFromDrive(forceRefresh = false): Promise<{
           );
         }
 
-        const paired = pairMssAndXlsx(parsedMss, parsedXlsx, parsedLegend);
+        const paired = pairMssAndXlsx(parsedMss, parsedXlsx, parsedLegend).map((s) => ({
+          ...s,
+          libraryId: PRIMARY_PEPETO_LIBRARY_ID,
+          libraryName: 'Pepeto komplet setlist',
+        }));
         if (paired.length === 0) {
           throw new Error(`Soubor „${primaryMssFile.name}“ neobsahuje žádné platné skladby.`);
         }
@@ -1554,7 +1558,11 @@ export async function syncMasterSongsFromDrive(forceRefresh = false): Promise<{
         warnings.push(missingMsg);
         const mssBuffer = await downloadFileFromDrive(primaryMssFile.id, token);
         const parsedMss = parseMssXml(new TextDecoder('utf-8').decode(mssBuffer));
-        const standaloneSongs = convertStandaloneMssToSongs(parsedMss);
+        const standaloneSongs = convertStandaloneMssToSongs(
+          parsedMss,
+          PRIMARY_PEPETO_LIBRARY_ID,
+          'Pepeto komplet setlist'
+        );
         if (standaloneSongs.length > 0) {
           builtLibraries.push({
             id: PRIMARY_PEPETO_LIBRARY_ID,
@@ -1578,7 +1586,7 @@ export async function syncMasterSongsFromDrive(forceRefresh = false): Promise<{
         const secBuffer = await downloadFileFromDrive(secFile.id, token);
         const secText = new TextDecoder('utf-8').decode(secBuffer);
         const parsedSecMss = parseMssXml(secText);
-        const standaloneSongs = convertStandaloneMssToSongs(parsedSecMss);
+        const standaloneSongs = convertStandaloneMssToSongs(parsedSecMss, libId, libName);
 
         if (standaloneSongs.length === 0) {
           addLog('warning', 'SYNC_LIBRARY_SKIP', `Knihovna „${secFile.name}“ neobsahuje žádné skladby a byla přeskočena.`);

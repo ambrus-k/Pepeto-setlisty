@@ -33,7 +33,7 @@ interface AdminPanelModalProps {
   isSyncing: boolean;
   totalSongs: number;
   libraries?: RepertoireLibrary[];
-  activeLibraryId?: string;
+  selectedLibraryIds?: string[];
   onLoadDriveSetlist?: (mssXml: string, fileName: string) => void | Promise<void>;
 }
 
@@ -122,7 +122,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   isSyncing,
   totalSongs,
   libraries = [],
-  activeLibraryId,
+  selectedLibraryIds = [],
   onLoadDriveSetlist,
 }) => {
   const { token, isAdminTokenVerified } = useAuth();
@@ -701,12 +701,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
               {/* Loaded Repertoire Libraries Summary Card */}
               <div className="p-3.5 rounded-xl bg-slate-800/60 border border-slate-700 text-xs space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-white flex items-center gap-1.5">
-                    <Library className="w-4 h-4 text-indigo-400" />
-                    <span>Knihovny repertoáru z MobileSheets_data ({libraries.length})</span>
-                  </span>
-                </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-white flex items-center gap-1.5">
+                      <Library className="w-4 h-4 text-indigo-400" />
+                      <span>Knihovny repertoáru z MobileSheets_data ({libraries.length})</span>
+                    </span>
+                    <span className="text-[11px] text-slate-400">Výběr probíhá v panelu Filtry</span>
+                  </div>
                 {libraries.length === 0 ? (
                   <p className="text-[11px] text-slate-400">
                     Zatím nebyla načtena žádná knihovna. Spusťte synchronizaci výše.
@@ -714,12 +715,12 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {libraries.map((lib) => {
-                      const isCurrent = lib.id === activeLibraryId;
+                      const isInFilter = selectedLibraryIds.includes(lib.id);
                       return (
                         <div
                           key={lib.id}
                           className={`rounded-lg border px-2.5 py-2 flex items-start justify-between gap-2 ${
-                            isCurrent
+                            isInFilter
                               ? 'bg-indigo-950/40 border-indigo-500/60'
                               : 'bg-slate-900/70 border-slate-700/80'
                           }`}
@@ -727,9 +728,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           <div className="min-w-0">
                             <div className="font-bold text-white truncate flex items-center gap-1.5">
                               <span className="truncate">{lib.name}</span>
-                              {isCurrent && (
+                              {isInFilter && (
                                 <span className="px-1.5 py-0.2 rounded bg-indigo-600 text-[10px] text-white font-bold shrink-0">
-                                  Aktivní
+                                  Ve filtru
                                 </span>
                               )}
                             </div>

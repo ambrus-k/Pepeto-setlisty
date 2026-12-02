@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { DOMParser as XmlDomParser } from '@xmldom/xmldom';
 import type { PepetoSingerLegendItem, Song } from '../types/index.ts';
+import { PRIMARY_PEPETO_LIBRARY_ID } from '../types/index.ts';
 import { parseExcelAllStyles } from './excelStyleParser.ts';
 
 export interface ParsedMssItem {
@@ -839,17 +840,34 @@ export function pairMssAndXlsx(
   return result;
 }
 
+function computeLibraryNamespaceOffset(libraryId?: string): number {
+  if (!libraryId || libraryId === PRIMARY_PEPETO_LIBRARY_ID) return 0;
+  let hash = 0;
+  for (let i = 0; i < libraryId.length; i++) {
+    hash = (hash * 31 + libraryId.charCodeAt(i)) >>> 0;
+  }
+  return ((hash % 8999) + 1000) * 100000;
+}
+
 /**
  * Converts a standalone MobileSheets (.mss) song list into an independent library
  * WITHOUT pairing with XLSX, Lidovky 500-series coloring, or Pepeto singer legend.
+ * Assigns a deterministic namespace offset when `libraryId` is non-default so songs
+ * from multiple libraries can coexist simultaneously without internal `id` collisions.
  */
-export function convertStandaloneMssToSongs(mssList: ParsedMssItem[]): Song[] {
+export function convertStandaloneMssToSongs(
+  mssList: ParsedMssItem[],
+  libraryId?: string,
+  libraryName?: string
+): Song[] {
+  const offset = computeLibraryNamespaceOffset(libraryId);
   const result: Song[] = mssList.map((mss, idx) => {
     const detectedSax = extractSaxTag(mss.mss_title);
     const resolvedFileName = mss.fileName || `${mss.mss_title}.pdf`;
 
     return {
-      id: mss.id,
+      id: offset + mss.id,
+      catalogNumber: mss.id,
       order: idx + 1,
       mss_songId: mss.mss_songId,
       mss_title: mss.mss_title,
@@ -860,6 +878,8 @@ export function convertStandaloneMssToSongs(mssList: ParsedMssItem[]): Song[] {
       textColor: '#000000',
       bgColor: '#ffffff',
       isPlayableSong: true,
+      libraryId,
+      libraryName,
       pepeto: detectedSax
         ? {
             sax: detectedSax,
@@ -870,6 +890,6 @@ export function convertStandaloneMssToSongs(mssList: ParsedMssItem[]): Song[] {
     };
   });
 
-  result.sort((a, b) => a.id - b.id);
+  result.sort((a, b) => (a.catalogNumber ?? a.id) - (b.catalogNumber ?? b.id));
   return result;
 }

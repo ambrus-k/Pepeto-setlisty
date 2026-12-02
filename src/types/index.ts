@@ -60,6 +60,8 @@ export interface Song {
   musicAuthor?: string | null;
   lyricsAuthor?: string | null;
   arranger?: string | null;
+  libraryId?: string;
+  libraryName?: string;
   pepeto?: PepetoSongMeta;
   labelsCs?: PepetoSongLabelsCs;
 }
@@ -130,6 +132,24 @@ export interface AdminLogEntry {
 }
 
 export const PRIMARY_PEPETO_LIBRARY_ID = 'pepeto-komplet';
+
+/**
+ * Returns the authentic catalog / song display number for UI, filters, and PDF sheets.
+ * Secondary libraries use a namespaced unique internal `id` to prevent cross-library collisions
+ * when multiple libraries are enabled simultaneously, while preserving `catalogNumber` / `mss_songId`.
+ */
+export function getSongDisplayNumber(
+  song: Pick<Song, 'id' | 'catalogNumber' | 'mss_songId'>
+): number {
+  if (song.id < 0) return song.id;
+  if (typeof song.catalogNumber === 'number' && song.catalogNumber >= 0) {
+    return song.catalogNumber;
+  }
+  if (typeof song.mss_songId === 'number' && song.mss_songId >= 0) {
+    return song.mss_songId;
+  }
+  return song.id;
+}
 
 export interface RepertoireLibrarySummary {
   id: string;

@@ -1,5 +1,12 @@
-import { Song } from '../types';
+import { PRIMARY_PEPETO_LIBRARY_ID, Song, getSongDisplayNumber } from '../types';
 import { cleanTitleForPdf } from '../services/exportGenerator';
+
+export function isDefaultLibrarySelection(selectedLibraryIds: string[]): boolean {
+  return (
+    selectedLibraryIds.length === 1 &&
+    selectedLibraryIds[0] === PRIMARY_PEPETO_LIBRARY_ID
+  );
+}
 
 export const ENERGY_PRESETS = [
   { label: '1–3 Klidná', min: 1, max: 3, activeClass: 'bg-emerald-600 text-white' },
@@ -269,7 +276,9 @@ export function matchesSongFilter(
   const titleMatch = song.pdf_title.toLowerCase().includes(q);
   const mssMatch = song.mss_title.toLowerCase().includes(q);
   const cleanMatch = song.cleanTitle?.toLowerCase().includes(q) || false;
-  const idMatch = String(song.id).includes(q);
+  const idMatch =
+    String(getSongDisplayNumber(song)).includes(q) || String(song.id).includes(q);
+  const libMatch = song.libraryName?.toLowerCase().includes(q) || false;
   const catMatch = song.category?.toLowerCase().includes(q) || false;
   const typeMatch = song.songType?.toLowerCase().includes(q) || false;
   const artistMatch =
@@ -288,6 +297,7 @@ export function matchesSongFilter(
     mssMatch ||
     cleanMatch ||
     idMatch ||
+    libMatch ||
     catMatch ||
     typeMatch ||
     artistMatch ||
@@ -311,8 +321,8 @@ export function compareSongsBySort(
   if (sortBy === 'default') return 0;
 
   if (sortBy === 'title_asc') {
-    const titleA = a ? cleanTitleForPdf(a.pdf_title, a.id) : `Skladba #${aId}`;
-    const titleB = b ? cleanTitleForPdf(b.pdf_title, b.id) : `Skladba #${bId}`;
+    const titleA = a ? cleanTitleForPdf(a.pdf_title, getSongDisplayNumber(a)) : `Skladba #${aId}`;
+    const titleB = b ? cleanTitleForPdf(b.pdf_title, getSongDisplayNumber(b)) : `Skladba #${bId}`;
     return titleA.localeCompare(titleB, 'cs');
   }
   if (sortBy === 'energy_desc') {
