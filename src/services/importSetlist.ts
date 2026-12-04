@@ -256,11 +256,11 @@ export function importMssText(
   let matchedCount = 0;
 
   setlistNodes.forEach((setNode: any, setIdx: number) => {
-    const rawSetName = getTagText(setNode, 'Name') || `Set ${setIdx + 1}`;
+    const rawSetName = getTagText(setNode, 'Name') || String(setIdx + 1);
 
     // Detect overall event name from set name pattern, e.g. "01 Oleško 22.08.2026 - Set 1"
     if (!eventNameCandidate) {
-      const eventMatch = rawSetName.match(/^\d{1,3}\s+(.*?)(?:\s*-\s*(?:Set\s*\d+|List\s*\d+|Lidovky|Zbytek))?$/i);
+      const eventMatch = rawSetName.match(/^\d{1,3}\s+(.*?)(?:\s*-\s*(?:Set\s*\d+|List\s*\d+|\d+|Lidovky|Zbytek))?$/i);
       if (eventMatch && eventMatch[1] && eventMatch[1].trim().length > 2) {
         eventNameCandidate = eventMatch[1].trim();
       }
@@ -279,7 +279,7 @@ export function importMssText(
 
     const isLidovky = cleanSetName.toLowerCase().includes('lidovk');
     const isZbytek = cleanSetName.toLowerCase().includes('zbytek');
-    const isFixed = isLidovky || isZbytek;
+    const isFixed = false;
     const color = isLidovky ? '#fef08a' : isZbytek ? '#cbd5e1' : undefined;
 
     // Find all <Song> nodes inside this <Setlist>
@@ -351,30 +351,6 @@ export function importMssText(
       songIds: setSongIds,
     });
   });
-
-  // Ensure fixed sets (Lidovky & Zbytek) exist if they weren't in the import
-  const hasLidovky = newSets.some((s) => s.name.toLowerCase().includes('lidovk'));
-  const hasZbytek = newSets.some((s) => s.name.toLowerCase().includes('zbytek'));
-
-  if (!hasLidovky) {
-    newSets.push({
-      id: `set-lidovky-${Date.now()}`,
-      name: 'Lidovky',
-      isFixed: true,
-      color: '#fef08a',
-      songIds: [],
-    });
-  }
-
-  if (!hasZbytek) {
-    newSets.push({
-      id: `set-zbytek-${Date.now()}`,
-      name: 'Zbytek',
-      isFixed: true,
-      color: '#cbd5e1',
-      songIds: [],
-    });
-  }
 
   const rawCleanEventName =
     eventNameCandidate ||
@@ -460,7 +436,7 @@ export async function importXlsxBuffer(
 
     const isLidovky = sheetName.toLowerCase().includes('lidovk');
     const isZbytek = sheetName.toLowerCase().includes('zbytek');
-    const isFixed = isLidovky || isZbytek;
+    const isFixed = false;
     const color = isLidovky
       ? '#fef08a'
       : isZbytek
@@ -589,30 +565,6 @@ export async function importXlsxBuffer(
       songIds: setSongIds,
     });
   });
-
-  // Ensure fixed sets (Lidovky & Zbytek) exist if they were not present in the sheets
-  const hasLidovky = newSets.some((s) => s.name.toLowerCase().includes('lidovk'));
-  const hasZbytek = newSets.some((s) => s.name.toLowerCase().includes('zbytek'));
-
-  if (!hasLidovky) {
-    newSets.push({
-      id: `set-lidovky-${Date.now()}`,
-      name: 'Lidovky',
-      isFixed: true,
-      color: '#fef08a',
-      songIds: [],
-    });
-  }
-
-  if (!hasZbytek) {
-    newSets.push({
-      id: `set-zbytek-${Date.now()}`,
-      name: 'Zbytek',
-      isFixed: true,
-      color: '#cbd5e1',
-      songIds: [],
-    });
-  }
 
   // Event name and optional date from filename (e.g. "Oleško 22.08.2026.xlsx" -> "Oleško" + "2026-08-22")
   const rawEventName = defaultFileName.replace(/\.(xlsx|xls)$/i, '').trim() || 'Oleško 22.08.2026';

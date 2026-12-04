@@ -422,13 +422,12 @@ export const SongDetailModal: React.FC<SongDetailModalProps> = ({
               onAddSongToActiveSet(song);
               onClose();
             }}
-            disabled={isInActiveSet}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>
               {isInActiveSet
-                ? `Již je v ${activeSetName}`
+                ? `Přidat znovu do ${activeSetName}`
                 : `Přidat do ${activeSetName}`}
             </span>
           </button>

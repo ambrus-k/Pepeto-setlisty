@@ -217,15 +217,15 @@ export const CommanderToolbar: React.FC<CommanderToolbarProps> = ({
       <div className="max-w-[1600px] mx-auto flex flex-nowrap items-center justify-between gap-1.5 overflow-x-auto horizontal-scroll-row">
         {/* LEFT GROUP: Compact Icon-Only Total Commander Editing Buttons */}
         <div className="flex flex-nowrap items-center gap-1 shrink-0">
-          {/* COPY (F5) — Classic Windows Copy icon + direction arrow */}
+          {/* COPY (F5) — Prominent widened button with label & direction arrow */}
           <button
             type="button"
             onClick={onCopy}
             disabled={!canCopy}
-            className={`inline-flex items-center gap-0.5 rounded-lg px-2 py-1.5 text-xs font-bold transition cursor-pointer active:scale-95 border shrink-0 ${
+            className={`inline-flex items-center justify-center gap-1.5 min-w-[5.5rem] sm:min-w-[7rem] rounded-lg px-3.5 sm:px-4 py-1.5 text-xs font-extrabold tracking-tight transition cursor-pointer active:scale-95 border-2 shrink-0 ${
               canCopy
-                ? 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500 shadow-xs shadow-indigo-600/20'
-                : 'bg-white dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700/70 opacity-60 cursor-not-allowed'
+                ? 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400/80 shadow-sm shadow-indigo-600/35 ring-1 ring-indigo-500/30'
+                : 'bg-indigo-50/70 dark:bg-indigo-950/35 text-indigo-400 dark:text-indigo-400/60 border-indigo-200 dark:border-indigo-800/60 opacity-75 cursor-not-allowed'
             }`}
             title={
               canCopy
@@ -234,25 +234,26 @@ export const CommanderToolbar: React.FC<CommanderToolbarProps> = ({
             }
             aria-label="Kopírovat"
           >
-            {!isGoingRight && <ArrowLeft className="w-3 h-3 shrink-0" />}
-            <Copy className="w-3.5 h-3.5 shrink-0" />
+            {!isGoingRight && <ArrowLeft className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />}
+            <Copy className="w-4 h-4 shrink-0" />
+            <span>Kopírovat</span>
             {selectedCount > 0 && canCopy && (
-              <span className="rounded bg-white/25 px-1 text-[0.625rem] font-mono leading-tight">
+              <span className="rounded bg-white/25 px-1.5 text-[0.625rem] font-mono leading-tight">
                 {selectedCount}
               </span>
             )}
-            {isGoingRight && <ArrowRight className="w-3 h-3 shrink-0" />}
+            {isGoingRight && <ArrowRight className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />}
           </button>
 
-          {/* MOVE (F6) — Classic Windows Cut/Move Scissors icon + direction arrow */}
+          {/* MOVE (F6) — Prominent widened button with label & direction arrow */}
           <button
             type="button"
             onClick={onMove}
             disabled={!canMove}
-            className={`inline-flex items-center gap-0.5 rounded-lg px-2 py-1.5 text-xs font-bold transition cursor-pointer active:scale-95 border shrink-0 ${
+            className={`inline-flex items-center justify-center gap-1.5 min-w-[5.5rem] sm:min-w-[7rem] rounded-lg px-3.5 sm:px-4 py-1.5 text-xs font-extrabold tracking-tight transition cursor-pointer active:scale-95 border-2 shrink-0 ${
               canMove
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 shadow-xs'
-                : 'bg-white dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700/70 opacity-60 cursor-not-allowed'
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400/80 shadow-sm shadow-emerald-600/35 ring-1 ring-emerald-500/30'
+                : 'bg-emerald-50/70 dark:bg-emerald-950/35 text-emerald-500/70 dark:text-emerald-400/60 border-emerald-200 dark:border-emerald-800/60 opacity-75 cursor-not-allowed'
             }`}
             title={
               canMove
@@ -261,9 +262,15 @@ export const CommanderToolbar: React.FC<CommanderToolbarProps> = ({
             }
             aria-label="Přesunout"
           >
-            {!isGoingRight && <ArrowLeft className="w-3 h-3 shrink-0" />}
-            <Scissors className="w-3.5 h-3.5 shrink-0" />
-            {isGoingRight && <ArrowRight className="w-3 h-3 shrink-0" />}
+            {!isGoingRight && <ArrowLeft className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />}
+            <Scissors className="w-4 h-4 shrink-0" />
+            <span>Přesunout</span>
+            {selectedCount > 0 && canMove && (
+              <span className="rounded bg-white/25 px-1.5 text-[0.625rem] font-mono leading-tight">
+                {selectedCount}
+              </span>
+            )}
+            {isGoingRight && <ArrowRight className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />}
           </button>
 
           {/* Reorder Up & Down */}

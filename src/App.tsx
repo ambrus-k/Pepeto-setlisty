@@ -27,7 +27,17 @@ import { ManualPairModal } from './components/ManualPairModal';
 import { DisplaySettingsModal } from './components/DisplaySettingsModal';
 import { SongDetailModal } from './components/SongDetailModal';
 import { SetlistManagerModal } from './components/SetlistManagerModal';
+import {
+  DuplicateSongModal,
+  PendingDuplicateConfirmation,
+} from './components/DuplicateSongModal';
 import { importMssText, importXlsxBuffer, ImportResult } from './services/importSetlist';
+import {
+  createDefaultSets,
+  findDuplicateSongConflicts,
+  getNextSetName,
+  isTrailingSpecialSet,
+} from './utils/setlistHelpers';
 import {
   enrichSongsWithDatabase,
   enrichStandaloneLibrarySongs,
@@ -55,45 +65,6 @@ interface HistorySnapshot {
 
 function cloneSets(sets: SetlistGroup[]): SetlistGroup[] {
   return sets.map((s) => ({ ...s, songIds: [...s.songIds] }));
-}
-
-const DEFAULT_LIDOVKY_SONG_IDS = [503, 518, 501, 506, 519, 514, 504, 523, 502];
-
-function createDefaultSetsForLibrary(isPepeto: boolean): SetlistGroup[] {
-  if (!isPepeto) {
-    return [
-      { id: 'set-1', name: 'Set 1', songIds: [] },
-      { id: 'set-2', name: 'Set 2', songIds: [] },
-      { id: 'set-zbytek', name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
-    ];
-  }
-  return [
-    { id: 'set-1', name: 'Set 1', songIds: [] },
-    { id: 'set-2', name: 'Set 2', songIds: [] },
-    { id: 'set-lidovky', name: 'Lidovky', isFixed: true, songIds: [...DEFAULT_LIDOVKY_SONG_IDS], color: '#fef08a' },
-    { id: 'set-zbytek', name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
-  ];
-}
-
-function createFreshSets(isPepeto: boolean = true): SetlistGroup[] {
-  const ts = Date.now();
-  const numbered: SetlistGroup[] = Array.from({ length: 9 }, (_, i) => ({
-    id: `set-${ts}-${i + 1}`,
-    name: `Set ${i + 1}`,
-    songIds: [],
-    isFixed: false,
-  }));
-  if (!isPepeto) {
-    return [
-      ...numbered,
-      { id: `set-${ts}-zbytek`, name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
-    ];
-  }
-  return [
-    ...numbered,
-    { id: `set-${ts}-lidovky`, name: 'Lidovky', isFixed: true, songIds: [...DEFAULT_LIDOVKY_SONG_IDS], color: '#fef08a' },
-    { id: `set-${ts}-zbytek`, name: 'Zbytek', isFixed: true, songIds: [], color: '#cbd5e1' },
-  ];
 }
 
 const DEFAULT_EXPORT_PROGRESS: ExportProgressState = {
@@ -156,7 +127,7 @@ function buildPaneData(
     };
   }
 
-  const setGroup = sets.find((s) => s.id === sourceId) || sets[0] || { id: 'set-1', name: 'Set 1', songIds: [] };
+  const setGroup = sets.find((s) => s.id === sourceId) || sets[0] || { id: 'set-1', name: '1', songIds: [] };
   const entries: PaneDisplayRow[] = setGroup.songIds.map((songId, originalIndex) => ({
     rowKey: originalIndex,
     songId,
@@ -227,7 +198,7 @@ function SetlistStudio() {
   const [sets, setSets] = useState<SetlistGroup[]>(() =>
     initialSyncProjectRef.current?.sets && initialSyncProjectRef.current.sets.length > 0
       ? initialSyncProjectRef.current.sets
-      : createDefaultSetsForLibrary(true)
+      : createDefaultSets(true)
   );
 
   // Effective selected library IDs intersected with currently loaded libraries (defaulting to Pepeto)
@@ -408,6 +379,7 @@ function SetlistStudio() {
   const [isSetlistManagerOpen, setIsSetlistManagerOpen] = useState<boolean>(false);
   const [pairingSong, setPairingSong] = useState<Song | null>(null);
   const [inspectedSong, setInspectedSong] = useState<Song | null>(null);
+  const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicateConfirmation | null>(null);
   const [exportProgress, setExportProgress] = useState<ExportProgressState>(DEFAULT_EXPORT_PROGRESS);
 
   // Generated artifacts for Export Modal
@@ -443,16 +415,25 @@ function SetlistStudio() {
     return map;
   }, [allLibrarySongs]);
 
-  // Map of all song IDs assigned across all sets (songId -> first set name)
+  // Map of all song IDs assigned across all sets (songId -> comma-separated set names)
   const assignedSongIds = useMemo(() => {
-    const map = new Map<number, string>();
+    const namesBySong = new Map<number, string[]>();
     for (const set of sets) {
       for (const id of set.songIds) {
-        if (!map.has(id)) {
-          map.set(id, set.name);
+        let list = namesBySong.get(id);
+        if (!list) {
+          list = [];
+          namesBySong.set(id, list);
+        }
+        if (!list.includes(set.name)) {
+          list.push(set.name);
         }
       }
     }
+    const map = new Map<number, string>();
+    namesBySong.forEach((list, id) => {
+      map.set(id, list.join(', '));
+    });
     return map;
   }, [sets]);
 
@@ -1001,16 +982,16 @@ function SetlistStudio() {
 
   const handleAddSet = () => {
     recordHistory('Přidání setlistu');
-    const dynamicCount = sets.filter((s) => !s.isFixed).length;
     const newSet: SetlistGroup = {
       id: `set-${Date.now()}`,
-      name: `Set ${dynamicCount + 1}`,
+      name: getNextSetName(sets),
       songIds: [],
+      isFixed: false,
     };
 
-    // Preserve custom user ordering: insert right before trailing fixed sets if any, else append
+    // Preserve custom user ordering: insert right before trailing special sets (Lidovky/Zbytek) if any, else append
     let insertIdx = sets.length;
-    while (insertIdx > 0 && sets[insertIdx - 1].isFixed) {
+    while (insertIdx > 0 && isTrailingSpecialSet(sets[insertIdx - 1])) {
       insertIdx--;
     }
     const updated = [...sets.slice(0, insertIdx), newSet, ...sets.slice(insertIdx)];
@@ -1240,40 +1221,43 @@ function SetlistStudio() {
 
     if (songIdsToCopy.length === 0) return;
 
-    const existing = new Set(targetSet.songIds);
-    const toAppend: number[] = [];
-    let skipped = 0;
-
-    for (const id of songIdsToCopy) {
-      if (!existing.has(id)) {
-        existing.add(id);
-        toAppend.push(id);
-      } else {
-        skipped++;
-      }
-    }
-
-    if (toAppend.length > 0) {
+    const executeCopy = (idsToAppend: number[]) => {
+      if (idsToAppend.length === 0) return;
       recordHistory('Kopírování skladeb');
       setSets((prevSets) =>
         prevSets.map((s) =>
-          s.id === targetSet.id ? { ...s, songIds: [...s.songIds, ...toAppend] } : s
+          s.id === targetSet.id ? { ...s, songIds: [...s.songIds, ...idsToAppend] } : s
         )
       );
       setActiveSelection(new Set());
-      if (skipped > 0) {
-        showSuccess(
-          `Zkopírováno ${formatCzechSongCount(toAppend.length)} do „${targetSet.name}“ (${skipped} již v setu).`
-        );
-      } else {
-        showSuccess(
-          `Zkopírováno ${formatCzechSongCount(toAppend.length)} do „${targetSet.name}“.`
-        );
-      }
-    } else {
-      setActiveSelection(new Set());
-      showWarning(`Všechny vybrané skladby už v „${targetSet.name}“ jsou.`);
+      showSuccess(`Zkopírováno ${formatCzechSongCount(idsToAppend.length)} do „${targetSet.name}“.`);
+    };
+
+    const { conflicts, uniqueSongIds } = findDuplicateSongConflicts(songIdsToCopy, sets, songsMap);
+
+    if (conflicts.length === 0) {
+      executeCopy(songIdsToCopy);
+      return;
     }
+
+    setPendingDuplicate({
+      actionType: 'copy',
+      targetSetName: targetSet.name,
+      conflicts,
+      totalRequestedCount: songIdsToCopy.length,
+      uniqueCount: uniqueSongIds.length,
+      onConfirmAll: () => {
+        setPendingDuplicate(null);
+        executeCopy(songIdsToCopy);
+      },
+      onConfirmUniqueOnly:
+        uniqueSongIds.length > 0
+          ? () => {
+              setPendingDuplicate(null);
+              executeCopy(uniqueSongIds);
+            }
+          : undefined,
+    });
   }, [
     canCopy,
     targetData.setGroup,
@@ -1281,9 +1265,11 @@ function SetlistStudio() {
     activeData.rows,
     activeData.setGroup,
     activeSelection,
+    sets,
+    songsMap,
+    recordHistory,
     setActiveSelection,
     showSuccess,
-    showWarning,
   ]);
 
   const handleMoveSelected = useCallback(() => {
@@ -1293,39 +1279,90 @@ function SetlistStudio() {
 
     const indicesToRemove = new Set(activeSelection);
     const sortedIndices = Array.from(indicesToRemove).sort((a, b) => a - b);
-    const songIdsToMove = sortedIndices
-      .map((idx) => sourceSet.songIds[idx])
-      .filter((id): id is number => id !== undefined);
+    const selectedEntries = sortedIndices
+      .map((idx) => ({ idx, songId: sourceSet.songIds[idx] }))
+      .filter((entry): entry is { idx: number; songId: number } => entry.songId !== undefined);
 
-    if (songIdsToMove.length === 0) return;
+    if (selectedEntries.length === 0) return;
 
-    recordHistory('Přesun skladeb');
-    setSets((prevSets) =>
-      prevSets.map((s) => {
-        if (s.id === sourceSet.id) {
-          return {
-            ...s,
-            songIds: s.songIds.filter((_, idx) => !indicesToRemove.has(idx)),
-          };
-        }
-        if (s.id === targetSet.id) {
-          const existing = new Set(s.songIds);
-          const additions = songIdsToMove.filter((id) => {
-            if (existing.has(id)) return false;
-            existing.add(id);
-            return true;
-          });
-          return { ...s, songIds: [...s.songIds, ...additions] };
-        }
-        return s;
-      })
+    const songIdsToMove = selectedEntries.map((e) => e.songId);
+
+    // Check duplicates against all remaining sets AFTER removing the selected entries from sourceSet
+    const remainingSetsAfterRemoval = sets.map((s) =>
+      s.id === sourceSet.id
+        ? { ...s, songIds: s.songIds.filter((_, idx) => !indicesToRemove.has(idx)) }
+        : s
     );
 
-    setActiveSelection(new Set());
-    showSuccess(
-      `Přesunuto ${formatCzechSongCount(songIdsToMove.length)} z „${sourceSet.name}“ do „${targetSet.name}“.`
+    const executeMove = (entriesToMove: { idx: number; songId: number }[]) => {
+      if (entriesToMove.length === 0) return;
+      const moveIndicesSet = new Set(entriesToMove.map((e) => e.idx));
+      const idsToAdd = entriesToMove.map((e) => e.songId);
+
+      recordHistory('Přesun skladeb');
+      setSets((prevSets) =>
+        prevSets.map((s) => {
+          if (s.id === sourceSet.id) {
+            return {
+              ...s,
+              songIds: s.songIds.filter((_, idx) => !moveIndicesSet.has(idx)),
+            };
+          }
+          if (s.id === targetSet.id) {
+            return { ...s, songIds: [...s.songIds, ...idsToAdd] };
+          }
+          return s;
+        })
+      );
+
+      setActiveSelection(new Set());
+      showSuccess(
+        `Přesunuto ${formatCzechSongCount(idsToAdd.length)} z „${sourceSet.name}“ do „${targetSet.name}“.`
+      );
+    };
+
+    const { conflicts, duplicateSongIdSet, uniqueSongIds } = findDuplicateSongConflicts(
+      songIdsToMove,
+      remainingSetsAfterRemoval,
+      songsMap
     );
-  }, [canMove, activeData.setGroup, targetData.setGroup, activeSelection, setActiveSelection, showSuccess]);
+
+    if (conflicts.length === 0) {
+      executeMove(selectedEntries);
+      return;
+    }
+
+    const uniqueEntries = selectedEntries.filter((e) => !duplicateSongIdSet.has(e.songId));
+
+    setPendingDuplicate({
+      actionType: 'move',
+      targetSetName: targetSet.name,
+      conflicts,
+      totalRequestedCount: selectedEntries.length,
+      uniqueCount: uniqueSongIds.length,
+      onConfirmAll: () => {
+        setPendingDuplicate(null);
+        executeMove(selectedEntries);
+      },
+      onConfirmUniqueOnly:
+        uniqueEntries.length > 0
+          ? () => {
+              setPendingDuplicate(null);
+              executeMove(uniqueEntries);
+            }
+          : undefined,
+    });
+  }, [
+    canMove,
+    activeData.setGroup,
+    targetData.setGroup,
+    activeSelection,
+    sets,
+    songsMap,
+    recordHistory,
+    setActiveSelection,
+    showSuccess,
+  ]);
 
   const handleMoveSelectedUp = useCallback(() => {
     if (!canMoveUp || !activeData.setGroup) return;
@@ -1432,21 +1469,37 @@ function SetlistStudio() {
   const detailTargetSet = useMemo(() => {
     if (targetData.setGroup) return targetData.setGroup;
     if (activeData.setGroup) return activeData.setGroup;
-    return sets[0] || { id: 'set-1', name: 'Set 1', songIds: [] };
+    return sets[0] || { id: 'set-1', name: '1', songIds: [] };
   }, [targetData.setGroup, activeData.setGroup, sets]);
 
   const handleAddSongFromDetailModal = (song: Song) => {
-    if (detailTargetSet.songIds.includes(song.id)) return;
-    recordHistory('Přidání skladby');
-    setSets((prevSets) =>
-      prevSets.map((s) => {
-        if (s.id === detailTargetSet.id) {
-          if (s.songIds.includes(song.id)) return s;
-          return { ...s, songIds: [...s.songIds, song.id] };
-        }
-        return s;
-      })
-    );
+    const executeAdd = () => {
+      recordHistory('Přidání skladby');
+      setSets((prevSets) =>
+        prevSets.map((s) =>
+          s.id === detailTargetSet.id ? { ...s, songIds: [...s.songIds, song.id] } : s
+        )
+      );
+      showSuccess(`Skladba přidána do „${detailTargetSet.name}“.`);
+    };
+
+    const { conflicts } = findDuplicateSongConflicts([song.id], sets, songsMap);
+    if (conflicts.length === 0) {
+      executeAdd();
+      return;
+    }
+
+    setPendingDuplicate({
+      actionType: 'add_from_detail',
+      targetSetName: detailTargetSet.name,
+      conflicts,
+      totalRequestedCount: 1,
+      uniqueCount: 0,
+      onConfirmAll: () => {
+        setPendingDuplicate(null);
+        executeAdd();
+      },
+    });
   };
 
   // Save updated setlist names, order, colors, or additions from SetlistManagerModal
@@ -1483,10 +1536,10 @@ function SetlistStudio() {
     showSuccess('Změny setlistů byly uloženy.');
   };
 
-  // Start fresh: clear main event name & date and create Set 1..9 + Lidovky + Zbytek
+  // Start fresh: clear main event name & date and create 1..9 + Lidovky + Zbytek
   const handleStartFresh = () => {
     recordHistory('Začít znovu');
-    const freshSets = createFreshSets(true);
+    const freshSets = createDefaultSets(true, `set-${Date.now()}`);
     setEventName('');
     setEventDate('');
     setSets(freshSets);
@@ -1495,7 +1548,7 @@ function SetlistStudio() {
     setLeftSelection(new Set());
     setRightSelection(new Set());
     lastClickedVisibleIdxRef.current = { left: null, right: null };
-    showSuccess('Nový projekt připraven (Set 1–9, Lidovky, Zbytek). Změnu lze vrátit šipkou Zpět.');
+    showSuccess('Nový projekt připraven (1–9, Lidovky, Zbytek). Změnu lze vrátit šipkou Zpět.');
   };
 
   // Total Commander Keyboard Shortcuts (when no modal is open & focus not in an input)
@@ -1507,7 +1560,8 @@ function SetlistStudio() {
     isDisplaySettingsOpen ||
     isSetlistManagerOpen ||
     pairingSong !== null ||
-    inspectedSong !== null;
+    inspectedSong !== null ||
+    pendingDuplicate !== null;
 
   useEffect(() => {
     if (anyModalOpen) return;
@@ -1672,33 +1726,57 @@ function SetlistStudio() {
     }
   };
 
-  // 6. Manual Song Pairing handler (100% preserved)
+  // 6. Manual Song Pairing handler (100% preserved, with duplicate check)
   const handlePairSong = (tempId: number, targetMasterId: number) => {
-    recordHistory('Spárování skladby');
     const targetSong = songsMap.get(targetMasterId);
 
-    setSets((prevSets) =>
-      prevSets.map((s) => ({
-        ...s,
-        songIds: s.songIds.map((id) => (id === tempId ? targetMasterId : id)),
-      }))
-    );
+    const executePair = () => {
+      recordHistory('Spárování skladby');
+      setSets((prevSets) =>
+        prevSets.map((s) => ({
+          ...s,
+          songIds: s.songIds.map((id) => (id === tempId ? targetMasterId : id)),
+        }))
+      );
 
-    if (tempId < 0) {
-      setLibraries((prevLibs) => {
-        const updatedLibs = prevLibs.map((lib) => ({
-          ...lib,
-          songs: lib.songs.filter((s) => s.id !== tempId),
-        }));
-        storage.saveLibraries(updatedLibs).catch(console.error);
-        return updatedLibs;
-      });
+      if (tempId < 0) {
+        setLibraries((prevLibs) => {
+          const updatedLibs = prevLibs.map((lib) => ({
+            ...lib,
+            songs: lib.songs.filter((s) => s.id !== tempId),
+          }));
+          storage.saveLibraries(updatedLibs).catch(console.error);
+          return updatedLibs;
+        });
+      }
+
+      showSuccess(
+        `Skladba byla úspěšně spárována s "${targetSong ? targetSong.pdf_title : `#${targetMasterId}`}".`,
+        'Spárováno'
+      );
+    };
+
+    const { conflicts } = findDuplicateSongConflicts([targetMasterId], sets, songsMap);
+    if (conflicts.length === 0) {
+      executePair();
+      return;
     }
 
-    showSuccess(
-      `Skladba byla úspěšně spárována s "${targetSong ? targetSong.pdf_title : `#${targetMasterId}`}".`,
-      'Spárováno'
-    );
+    const affectedSetNames = sets
+      .filter((s) => s.songIds.includes(tempId))
+      .map((s) => s.name);
+
+    setPendingDuplicate({
+      actionType: 'pair',
+      targetSetName: affectedSetNames.join(', ') || detailTargetSet.name,
+      conflicts,
+      totalRequestedCount: 1,
+      uniqueCount: 0,
+      onConfirmAll: () => {
+        setPendingDuplicate(null);
+        executePair();
+      },
+    });
   };
 
   // 7. Export Generator & Silent Backend Drive Export
@@ -2369,6 +2447,12 @@ function SetlistStudio() {
         onClose={() => setIsSetlistManagerOpen(false)}
         onSaveSets={handleSaveManagedSets}
         onStartFresh={handleStartFresh}
+      />
+
+      {/* Duplicate Song Confirmation Modal */}
+      <DuplicateSongModal
+        confirmation={pendingDuplicate}
+        onCancel={() => setPendingDuplicate(null)}
       />
     </div>
   );

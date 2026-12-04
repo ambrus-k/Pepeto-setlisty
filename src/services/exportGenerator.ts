@@ -144,7 +144,7 @@ export function generateMssXml(
   setsToExport.forEach((set, index) => {
     const numPrefix = String(index + 1).padStart(2, '0');
     let setlistName = `${numPrefix} ${safeProjectName}`;
-    if (set.isFixed || !/^set(?:list)?\s+\d+/i.test(set.name.trim())) {
+    if (!/^(?:set(?:list)?\s+)?\d+$/i.test(set.name.trim())) {
       setlistName = `${numPrefix} ${safeProjectName} - ${set.name}`;
     }
 

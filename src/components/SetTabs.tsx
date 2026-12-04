@@ -24,7 +24,7 @@ export const SetTabs: React.FC<SetTabsProps> = ({
   onDeleteSet,
 }) => {
   const activeSourceId = activePane === 'left' ? leftSourceId : rightSourceId;
-  const canCloseDynamic = sets.length > 1;
+  const canCloseAnySet = sets.length > 1;
 
   const renderPaneBadges = (setId: string, isActive: boolean, isLightActive: boolean) => {
     const inLeft = leftSourceId === setId;
@@ -78,10 +78,10 @@ export const SetTabs: React.FC<SetTabsProps> = ({
             !isActive && (set.id === leftSourceId || set.id === rightSourceId);
           const songCount = set.songIds.length;
           const customColor = set.color;
-          const isLidovky = set.isFixed && set.name.toLowerCase().includes('lidovk');
+          const isLidovky = set.name.toLowerCase().includes('lidovk');
           const effectiveColor = customColor || (isLidovky ? '#fef08a' : undefined);
           const isLightActive = Boolean(effectiveColor);
-          const showCloseBtn = !set.isFixed && canCloseDynamic;
+          const showCloseBtn = canCloseAnySet;
 
           return (
             <div

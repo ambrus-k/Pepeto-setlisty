@@ -32,6 +32,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { SetlistGroup } from '../types';
+import { getNextSetName } from '../utils/setlistHelpers';
 
 interface SetlistManagerModalProps {
   isOpen: boolean;
@@ -148,7 +149,7 @@ const SortableSetRow: React.FC<SortableSetItemProps> = ({
             value={set.name}
             autoFocus={autoFocus}
             onChange={(e) => onRename(e.target.value)}
-            placeholder={`Set ${index + 1}`}
+            placeholder={`${index + 1}`}
             className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-sm font-semibold text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
           />
         </div>
@@ -267,6 +268,7 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
   const [openColorId, setOpenColorId] = useState<string | null>(null);
   const [newlyAddedId, setNewlyAddedId] = useState<string | null>(null);
   const [isConfirmingReset, setIsConfirmingReset] = useState(false);
+  const [pendingDuplicateIndex, setPendingDuplicateIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -274,6 +276,7 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
       setOpenColorId(null);
       setNewlyAddedId(null);
       setIsConfirmingReset(false);
+      setPendingDuplicateIndex(null);
     }
   }, [isOpen, sets]);
 
@@ -333,14 +336,14 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
     });
   };
 
-  const handleDuplicate = (index: number) => {
+  const performDuplicate = (index: number, includeSongs: boolean) => {
     const source = draftSets[index];
     if (!source) return;
     const copyId = `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const clone: SetlistGroup = {
       id: copyId,
       name: `${source.name.trim() || 'Set'} (kopie)`,
-      songIds: [...source.songIds],
+      songIds: includeSongs ? [...source.songIds] : [],
       color: source.color,
       isFixed: false,
     };
@@ -350,6 +353,18 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
       return next;
     });
     setNewlyAddedId(copyId);
+    setPendingDuplicateIndex(null);
+  };
+
+  const handleDuplicate = (index: number) => {
+    const source = draftSets[index];
+    if (!source) return;
+    if (source.songIds.length > 0) {
+      setIsConfirmingReset(false);
+      setPendingDuplicateIndex(index);
+      return;
+    }
+    performDuplicate(index, true);
   };
 
   const handleClearSongs = (id: string) => {
@@ -359,14 +374,14 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
   const handleDelete = (id: string) => {
     if (draftSets.length <= 1) return;
     setDraftSets((prev) => prev.filter((s) => s.id !== id));
+    setPendingDuplicateIndex(null);
   };
 
   const handleAddSet = () => {
     const newId = `set-${Date.now()}`;
-    const nextNumber = draftSets.length + 1;
     const newSet: SetlistGroup = {
       id: newId,
-      name: `Set ${nextNumber}`,
+      name: getNextSetName(draftSets),
       songIds: [],
       isFixed: false,
     };
@@ -377,7 +392,7 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
   const handleSave = () => {
     const sanitized = draftSets.map((s, idx) => ({
       ...s,
-      name: s.name.trim() || `Set ${idx + 1}`,
+      name: s.name.trim() || `${idx + 1}`,
     }));
     onSaveSets(sanitized);
     onClose();
@@ -461,11 +476,44 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
 
         {/* Footer */}
         <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-950/80 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+          {pendingDuplicateIndex !== null && draftSets[pendingDuplicateIndex] && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700/70 px-3 py-2 animate-fadeIn">
+              <div className="text-xs text-amber-900 dark:text-amber-200">
+                <strong className="font-bold">Duplikovat setlist „{draftSets[pendingDuplicateIndex].name}“?</strong>{' '}
+                Obsahuje {draftSets[pendingDuplicateIndex].songIds.length} skladeb, které by se tak objevily v playlistu dvakrát.
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 ml-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPendingDuplicateIndex(null)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                >
+                  Zrušit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => performDuplicate(pendingDuplicateIndex, false)}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
+                >
+                  Duplikovat prázdný
+                </button>
+                <button
+                  type="button"
+                  onClick={() => performDuplicate(pendingDuplicateIndex, true)}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Ano, přesto duplikovat</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {isConfirmingReset && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700/70 px-3 py-2 animate-fadeIn">
               <div className="text-xs text-rose-800 dark:text-rose-200">
                 <strong className="font-bold">Začít od nuly?</strong> Vytvoří se prázdné{' '}
-                <span className="font-semibold">Set 1–9, Lidovky (výchozí písně), Zbytek</span> a smaže se název akce.
+                <span className="font-semibold">1–9, Lidovky (výchozí písně), Zbytek</span> a smaže se název akce.
               </div>
               <div className="flex items-center gap-1.5 ml-auto shrink-0">
                 <button
@@ -510,7 +558,7 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
                     ? 'bg-rose-600 border-rose-600 text-white'
                     : 'border-rose-300 dark:border-rose-700/70 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300'
                 }`}
-                title="Vymazat název setlistu a vytvořit prázdné Set 1–9, Lidovky (výchozí písně) a Zbytek"
+                title="Vymazat název setlistu a vytvořit prázdné 1–9, Lidovky (výchozí písně) a Zbytek"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Začít znovu</span>
