@@ -121,11 +121,20 @@ export function isLidovkaSong(song: Song): boolean {
   return cat.includes('lidovk') || singer.includes('lidovk');
 }
 
-export function countActiveFilters(filter: SongFilterState): number {
+export function normalizeSearchText(text?: string | null): string {
+  if (!text) return '';
+  return String(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function countActiveFilters(filter: SongFilterState, isLibrary: boolean = true): number {
   const isEnergyActive = filter.energyMin !== null || filter.energyMax !== null;
   return (
     (filter.selectedCategory !== 'all' ? 1 : 0) +
-    (filter.filterUnassigned ? 1 : 0) +
+    (isLibrary && filter.filterUnassigned ? 1 : 0) +
     (filter.onlyCommonlyPlayed ? 1 : 0) +
     (filter.selectedSinger !== 'all' ? 1 : 0) +
     (filter.selectedSax !== 'all' ? 1 : 0) +
@@ -137,8 +146,8 @@ export function countActiveFilters(filter: SongFilterState): number {
   );
 }
 
-export function hasAnySearchOrFilter(filter: SongFilterState): boolean {
-  return filter.searchQuery.trim().length > 0 || countActiveFilters(filter) > 0;
+export function hasAnySearchOrFilter(filter: SongFilterState, isLibrary: boolean = true): boolean {
+  return filter.searchQuery.trim().length > 0 || countActiveFilters(filter, isLibrary) > 0;
 }
 
 export function extractSingers(songs: Song[]): string[] {
@@ -194,23 +203,70 @@ export function buildCategoryOptions(
   return options.filter((opt) => opt.key === 'all' || opt.count > 0);
 }
 
+export function matchesSongSearchQuery(
+  song: Song | undefined,
+  songId: number,
+  rawQuery: string
+): boolean {
+  const q = normalizeSearchText(rawQuery);
+  if (!q) return true;
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  if (!song) {
+    const fallback = normalizeSearchText(`${songId} #${songId} skladba #${songId}`);
+    return tokens.every((token) => fallback.includes(token));
+  }
+
+  const displayNum = getSongDisplayNumber(song);
+  const rawFields: Array<string | null | undefined> = [
+    song.pdf_title,
+    song.mss_title,
+    song.cleanTitle,
+    String(displayNum),
+    `#${displayNum}`,
+    String(song.id),
+    song.libraryName,
+    song.category,
+    song.songType,
+    song.artist,
+    song.originalArtist,
+    song.pepeto?.singer,
+    song.pepeto?.sax,
+    song.tempoCategory,
+    ...(song.genres || []),
+    ...(song.mood || []),
+    ...(song.danceStyles || []),
+    ...(song.setlistRoles || []),
+  ];
+
+  const normalizedFields = rawFields
+    .map((f) => normalizeSearchText(f))
+    .filter((f) => f.length > 0);
+
+  return tokens.every((token) =>
+    normalizedFields.some((field) => field.includes(token))
+  );
+}
+
 export function matchesSongFilter(
   song: Song | undefined,
   songId: number,
   filter: SongFilterState,
-  assignedSongIds: Map<number, string>
+  assignedSongIds: Map<number, string>,
+  isLibrary: boolean = true
 ): boolean {
-  const q = filter.searchQuery.trim().toLowerCase();
+  const q = normalizeSearchText(filter.searchQuery);
   const isEnergyFilterActive = filter.energyMin !== null || filter.energyMax !== null;
 
   if (!song) {
     // Unknown / placeholder song in a set
-    if (countActiveFilters(filter) > 0) return false;
+    if (countActiveFilters(filter, isLibrary) > 0) return false;
     if (!q) return true;
-    return String(songId).includes(q) || `skladba #${songId}`.includes(q);
+    return matchesSongSearchQuery(undefined, songId, q);
   }
 
-  if (filter.filterUnassigned && assignedSongIds.has(song.id)) {
+  if (isLibrary && filter.filterUnassigned && assignedSongIds.has(song.id)) {
     return false;
   }
 
@@ -273,42 +329,7 @@ export function matchesSongFilter(
 
   if (!q) return true;
 
-  const titleMatch = song.pdf_title.toLowerCase().includes(q);
-  const mssMatch = song.mss_title.toLowerCase().includes(q);
-  const cleanMatch = song.cleanTitle?.toLowerCase().includes(q) || false;
-  const idMatch =
-    String(getSongDisplayNumber(song)).includes(q) || String(song.id).includes(q);
-  const libMatch = song.libraryName?.toLowerCase().includes(q) || false;
-  const catMatch = song.category?.toLowerCase().includes(q) || false;
-  const typeMatch = song.songType?.toLowerCase().includes(q) || false;
-  const artistMatch =
-    (song.artist?.toLowerCase().includes(q) || false) ||
-    (song.originalArtist?.toLowerCase().includes(q) || false);
-  const singerMatch = song.pepeto?.singer?.toLowerCase().includes(q) || false;
-  const saxMatch = song.pepeto?.sax?.toLowerCase().includes(q) || false;
-  const tempoMatch = song.tempoCategory?.toLowerCase().includes(q) || false;
-  const genreMatch = song.genres?.some((g) => g.toLowerCase().includes(q)) || false;
-  const moodMatch = song.mood?.some((m) => m.toLowerCase().includes(q)) || false;
-  const danceMatch = song.danceStyles?.some((d) => d.toLowerCase().includes(q)) || false;
-  const roleMatch = song.setlistRoles?.some((r) => r.toLowerCase().includes(q)) || false;
-
-  return (
-    titleMatch ||
-    mssMatch ||
-    cleanMatch ||
-    idMatch ||
-    libMatch ||
-    catMatch ||
-    typeMatch ||
-    artistMatch ||
-    singerMatch ||
-    saxMatch ||
-    tempoMatch ||
-    genreMatch ||
-    moodMatch ||
-    danceMatch ||
-    roleMatch
-  );
+  return matchesSongSearchQuery(song, songId, filter.searchQuery);
 }
 
 export function compareSongsBySort(

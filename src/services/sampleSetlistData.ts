@@ -118,7 +118,7 @@ export function generateSampleMssXml(): { xml: string; fileName: string } {
   const xml = `<?xml version='1.0' encoding='UTF-8' standalone='no' ?>
 <Setlists>
   <Setlist>
-    <Name>01 Oleško 22.08.2026 - Set 1</Name>
+    <Name>01 Oleško 22.08.2026</Name>
     <Song>
       <Title>103 Alenka v říši divů</Title>
       <SongId>103</SongId>
@@ -151,7 +151,7 @@ export function generateSampleMssXml(): { xml: string; fileName: string } {
     </Song>
   </Setlist>
   <Setlist>
-    <Name>02 Oleško 22.08.2026 - Set 2</Name>
+    <Name>02 Oleško 22.08.2026</Name>
     <Song>
       <Title>044 Baroko</Title>
       <SongId>44</SongId>
@@ -178,7 +178,7 @@ export function generateSampleMssXml(): { xml: string; fileName: string } {
     </Song>
   </Setlist>
   <Setlist>
-    <Name>03 Oleško 22.08.2026 - Lidovky</Name>
+    <Name>03 Lidovky Oleško 22.08.2026</Name>
     <Song>
       <Title>503  Sova - alt sax</Title>
       <SongId>503</SongId>
@@ -205,7 +205,7 @@ export function generateSampleMssXml(): { xml: string; fileName: string } {
     </Song>
   </Setlist>
   <Setlist>
-    <Name>04 Oleško 22.08.2026 - Zbytek</Name>
+    <Name>04 Zbytek Oleško 22.08.2026</Name>
     <Song>
       <Title>008 Nějak se vytrácíš má lásko</Title>
       <SongId>8</SongId>

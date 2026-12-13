@@ -26,6 +26,7 @@ import {
   resolveEventYear,
   type EventYearResolution,
 } from '../utils/eventMetadata';
+import { composeNumberedSetName, extractSetCustomLabel } from '../utils/setlistHelpers';
 
 export interface ExportProgressStep {
   id: string;
@@ -736,9 +737,7 @@ export const ExportModal: React.FC<Props> = ({
                   <span className="text-xs text-slate-400 font-semibold mr-1">Stránka archu:</span>
                   {previewSets.map((s, idx) => {
                     const isSelected = selectedPreviewSetIdx === idx;
-                    const label = s.name.toLowerCase().startsWith('set')
-                      ? s.name.replace(/^set\s*/i, 'List ')
-                      : s.name;
+                    const label = composeNumberedSetName(idx, extractSetCustomLabel(s.name));
                     return (
                       <button
                         key={s.id}
@@ -773,10 +772,8 @@ export const ExportModal: React.FC<Props> = ({
                   {/* Centered Bold Page Title */}
                   <h3 className="text-center font-bold text-xl sm:text-2xl text-black mb-3">
                     {currentPreviewSet
-                      ? (currentPreviewSet.name.toLowerCase().startsWith('set')
-                          ? currentPreviewSet.name.replace(/^set\s*/i, 'List ')
-                          : currentPreviewSet.name)
-                      : 'List'}
+                      ? composeNumberedSetName(safePreviewIdx, extractSetCustomLabel(currentPreviewSet.name))
+                      : '01'}
                   </h3>
 
                   {/* Stage Table */}

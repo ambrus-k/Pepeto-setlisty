@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Song, SetlistGroup, EventProject, RepertoireLibrary, PRIMARY_PEPETO_LIBRARY_ID } from './types';
+import { Song, SetlistGroup, EventProject, RepertoireLibrary, PRIMARY_PEPETO_LIBRARY_ID, getSongDisplayNumber } from './types';
 import { storage } from './services/storage';
 import {
+  cleanTitleForPdf,
   generateMssXml,
   generatePdf,
   downloadFile,
@@ -15,7 +16,7 @@ import { useAuth } from './context/AuthContext';
 import { LoginScreen } from './components/LoginScreen';
 import { Header } from './components/Header';
 import { SetTabs, PaneSide } from './components/SetTabs';
-import { CommanderToolbar } from './components/CommanderToolbar';
+import { CommanderToolbar, GlobalSearchResultItem } from './components/CommanderToolbar';
 import { CommanderPane, PaneDisplayRow } from './components/CommanderPane';
 import { ExportModal, ExportProgressState } from './components/ExportModal';
 import { OsaExportModal, OsaDriveStatus } from './components/OsaExportModal';
@@ -37,6 +38,7 @@ import {
   findDuplicateSongConflicts,
   getNextSetName,
   isTrailingSpecialSet,
+  renumberSets,
 } from './utils/setlistHelpers';
 import {
   enrichSongsWithDatabase,
@@ -50,6 +52,8 @@ import {
   extractSingers,
   hasAnySearchOrFilter,
   matchesSongFilter,
+  matchesSongSearchQuery,
+  normalizeSearchText,
   compareSongsBySort,
 } from './utils/songFilters';
 import { composeEventFileBaseName, resolveEventYear } from './utils/eventMetadata';
@@ -103,11 +107,12 @@ function buildPaneData(
   rows: PaneDisplayRow[];
   hasFilter: boolean;
 } {
-  const hasFilter = hasAnySearchOrFilter(filter);
+  const isLibrary = sourceId === 'library';
+  const hasFilter = hasAnySearchOrFilter(filter, isLibrary);
 
-  if (sourceId === 'library') {
+  if (isLibrary) {
     const matched = songs.filter((song) =>
-      matchesSongFilter(song, song.id, filter, assignedSongIds)
+      matchesSongFilter(song, song.id, filter, assignedSongIds, true)
     );
     const ordered =
       filter.sortBy === 'default'
@@ -127,7 +132,7 @@ function buildPaneData(
     };
   }
 
-  const setGroup = sets.find((s) => s.id === sourceId) || sets[0] || { id: 'set-1', name: '1', songIds: [] };
+  const setGroup = sets.find((s) => s.id === sourceId) || sets[0] || { id: 'set-1', name: '01', songIds: [] };
   const entries: PaneDisplayRow[] = setGroup.songIds.map((songId, originalIndex) => ({
     rowKey: originalIndex,
     songId,
@@ -137,7 +142,7 @@ function buildPaneData(
 
   const matched = hasFilter
     ? entries.filter((entry) =>
-        matchesSongFilter(entry.song, entry.songId, filter, assignedSongIds)
+        matchesSongFilter(entry.song, entry.songId, filter, assignedSongIds, false)
       )
     : entries;
 
@@ -197,7 +202,7 @@ function SetlistStudio() {
   );
   const [sets, setSets] = useState<SetlistGroup[]>(() =>
     initialSyncProjectRef.current?.sets && initialSyncProjectRef.current.sets.length > 0
-      ? initialSyncProjectRef.current.sets
+      ? renumberSets(initialSyncProjectRef.current.sets)
       : createDefaultSets(true)
   );
 
@@ -366,6 +371,13 @@ function SetlistStudio() {
   const [leftFilter, setLeftFilter] = useState<SongFilterState>(DEFAULT_SONG_FILTER);
   const [rightFilter, setRightFilter] = useState<SongFilterState>(DEFAULT_SONG_FILTER);
 
+  // Global search (Lupa + Windows-style results popup) & scroll-to-row reveal requests
+  const [searchDraft, setSearchDraft] = useState<string>('');
+  const [submittedSearchQuery, setSubmittedSearchQuery] = useState<string>('');
+  const [isSearchPopupOpen, setIsSearchPopupOpen] = useState<boolean>(false);
+  const [leftRevealRequest, setLeftRevealRequest] = useState<{ rowKey: number; nonce: number } | null>(null);
+  const [rightRevealRequest, setRightRevealRequest] = useState<{ rowKey: number; nonce: number } | null>(null);
+
   // Sync state
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -436,6 +448,89 @@ function SetlistStudio() {
     });
     return map;
   }, [sets]);
+
+  const activeLibrarySongIdSet = useMemo(
+    () => new Set(filteredLibrarySongs.map((s) => s.id)),
+    [filteredLibrarySongs]
+  );
+
+  // Global search results across all project sets + currently active repertoire library (accent-insensitive)
+  const globalSearchResults = useMemo<GlobalSearchResultItem[]>(() => {
+    const normalizedQuery = normalizeSearchText(submittedSearchQuery);
+    if (!normalizedQuery) return [];
+
+    const getRank = (song: Song | undefined, songId: number): number => {
+      const displayNum = song ? getSongDisplayNumber(song) : songId;
+      const numStr = String(displayNum);
+      if (numStr === normalizedQuery || String(songId) === normalizedQuery) return 0;
+      const cleanTitle = normalizeSearchText(
+        song ? cleanTitleForPdf(song.pdf_title, displayNum) : `Skladba #${songId}`
+      );
+      if (cleanTitle.startsWith(normalizedQuery)) return 1;
+      if (cleanTitle.includes(normalizedQuery)) return 2;
+      return 3;
+    };
+
+    const results: GlobalSearchResultItem[] = [];
+
+    for (const set of sets) {
+      set.songIds.forEach((songId, idx) => {
+        const song = songsMap.get(songId);
+        if (matchesSongSearchQuery(song, songId, submittedSearchQuery)) {
+          results.push({
+            id: `set-${set.id}-${idx}-${songId}`,
+            kind: 'set',
+            songId,
+            song,
+            setId: set.id,
+            setName: set.name,
+            songPosition: idx + 1,
+            isInActiveLibrary: activeLibrarySongIdSet.has(songId),
+            rank: getRank(song, songId),
+          });
+        }
+      });
+    }
+
+    for (const song of filteredLibrarySongs) {
+      if (assignedSongIds.has(song.id)) continue;
+      if (matchesSongSearchQuery(song, song.id, submittedSearchQuery)) {
+        results.push({
+          id: `lib-${song.id}`,
+          kind: 'library',
+          songId: song.id,
+          song,
+          libraryName: song.libraryName || libraryOptionLabel,
+          isInActiveLibrary: true,
+          rank: getRank(song, song.id),
+        });
+      }
+    }
+
+    results.sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      const kindOrderA = a.kind === 'set' ? 0 : 1;
+      const kindOrderB = b.kind === 'set' ? 0 : 1;
+      if (kindOrderA !== kindOrderB) return kindOrderA - kindOrderB;
+      const titleA = a.song
+        ? cleanTitleForPdf(a.song.pdf_title, getSongDisplayNumber(a.song))
+        : `Skladba #${a.songId}`;
+      const titleB = b.song
+        ? cleanTitleForPdf(b.song.pdf_title, getSongDisplayNumber(b.song))
+        : `Skladba #${b.songId}`;
+      return titleA.localeCompare(titleB, 'cs');
+    });
+
+    return results.slice(0, 150);
+  }, [
+    submittedSearchQuery,
+    sets,
+    songsMap,
+    filteredLibrarySongs,
+    assignedSongIds,
+    activeLibrarySongIdSet,
+    libraryOptionLabel,
+  ]);
 
   // Distinct singers and category options for the currently filtered libraries
   const singers = useMemo(() => extractSingers(filteredLibrarySongs), [filteredLibrarySongs]);
@@ -519,9 +614,10 @@ function SetlistStudio() {
             setEventName(savedProject.eventName || '');
             setEventDate(savedProject.eventDate || '');
             if (savedProject.sets && savedProject.sets.length > 0) {
-              setSets(savedProject.sets);
+              const normalizedSets = renumberSets(savedProject.sets);
+              setSets(normalizedSets);
               if (!initialUiRef.current) {
-                setLeftSourceId(savedProject.sets[0].id);
+                setLeftSourceId(normalizedSets[0].id);
               }
             }
             storage.saveCurrentProjectSync(savedProject);
@@ -994,7 +1090,7 @@ function SetlistStudio() {
     while (insertIdx > 0 && isTrailingSpecialSet(sets[insertIdx - 1])) {
       insertIdx--;
     }
-    const updated = [...sets.slice(0, insertIdx), newSet, ...sets.slice(insertIdx)];
+    const updated = renumberSets([...sets.slice(0, insertIdx), newSet, ...sets.slice(insertIdx)]);
     setSets(updated);
 
     // Open new set in the active pane if it's already showing a set,
@@ -1011,7 +1107,7 @@ function SetlistStudio() {
   const handleDeleteSet = (id: string) => {
     if (sets.length <= 1) return;
     recordHistory('Smazání setlistu');
-    const updated = sets.filter((s) => s.id !== id);
+    const updated = renumberSets(sets.filter((s) => s.id !== id));
     setSets(updated);
     const fallbackId = updated[0]?.id || 'library';
     if (leftSourceId === id) {
@@ -1506,11 +1602,12 @@ function SetlistStudio() {
   const handleSaveManagedSets = (updatedSets: SetlistGroup[]) => {
     if (updatedSets.length === 0) return;
     recordHistory('Úprava setlistů');
-    setSets(updatedSets);
+    const normalized = renumberSets(updatedSets);
+    setSets(normalized);
 
     // Clear selections on panes whose set was deleted or cleared
-    const validIds = new Set(updatedSets.map((s) => s.id));
-    const fallbackId = updatedSets[0].id;
+    const validIds = new Set(normalized.map((s) => s.id));
+    const fallbackId = normalized[0].id;
     if (leftSourceId !== 'library' && !validIds.has(leftSourceId)) {
       setLeftSourceId(fallbackId);
       setLeftSelection(new Set());
@@ -1522,19 +1619,133 @@ function SetlistStudio() {
     // Clean any stale indices in case a set was emptied in the manager
     setLeftSelection((prev) => {
       if (leftSourceId === 'library') return prev;
-      const target = updatedSets.find((s) => s.id === leftSourceId);
+      const target = normalized.find((s) => s.id === leftSourceId);
       if (!target) return new Set();
       return new Set(Array.from(prev).filter((idx) => idx < target.songIds.length));
     });
     setRightSelection((prev) => {
       if (rightSourceId === 'library') return prev;
-      const target = updatedSets.find((s) => s.id === rightSourceId);
+      const target = normalized.find((s) => s.id === rightSourceId);
       if (!target) return new Set();
       return new Set(Array.from(prev).filter((idx) => idx < target.songIds.length));
     });
 
     showSuccess('Změny setlistů byly uloženy.');
   };
+
+  // Library-only "Pouze nepoužité v setech" toggle (synced across filters, ignored in sets)
+  const libraryFilterUnassigned = leftFilter.filterUnassigned || rightFilter.filterUnassigned;
+
+  const handleToggleLibraryUnassigned = useCallback((checked: boolean) => {
+    setLeftFilter((prev) => ({ ...prev, filterUnassigned: checked }));
+    setRightFilter((prev) => ({ ...prev, filterUnassigned: checked }));
+  }, []);
+
+  // Global Search handlers (Lupa button + Windows-style results popup + click-to-open)
+  const handleSubmitGlobalSearch = useCallback(() => {
+    const q = searchDraft.trim();
+    setSubmittedSearchQuery(q);
+    setIsSearchPopupOpen(true);
+  }, [searchDraft]);
+
+  const handleClearGlobalSearch = useCallback(() => {
+    setSearchDraft('');
+    setSubmittedSearchQuery('');
+    setIsSearchPopupOpen(false);
+  }, []);
+
+  const handleCloseSearchPopup = useCallback(() => {
+    setIsSearchPopupOpen(false);
+  }, []);
+
+  const handleSelectSearchResult = useCallback(
+    (item: GlobalSearchResultItem, openInLibrary: boolean = false) => {
+      setIsSearchPopupOpen(false);
+      const nonce = Date.now();
+
+      if (!openInLibrary && item.kind === 'set' && item.setId && typeof item.songPosition === 'number') {
+        const rowIndex = item.songPosition - 1;
+        const targetSide: PaneSide =
+          activePane === 'left' && resolvedLeftSourceId !== 'library'
+            ? 'left'
+            : activePane === 'right' && resolvedRightSourceId !== 'library'
+            ? 'right'
+            : resolvedLeftSourceId !== 'library'
+            ? 'left'
+            : resolvedRightSourceId !== 'library'
+            ? 'right'
+            : activePane;
+
+        setActivePane(targetSide);
+        if (targetSide === 'left') {
+          setLeftSourceId(item.setId);
+          setLeftFilter((prev) => ({ ...DEFAULT_SONG_FILTER, filterUnassigned: prev.filterUnassigned }));
+          setLeftSelection(new Set([rowIndex]));
+          setLeftRevealRequest({ rowKey: rowIndex, nonce });
+          lastClickedVisibleIdxRef.current.left = rowIndex;
+        } else {
+          setRightSourceId(item.setId);
+          setRightFilter((prev) => ({ ...DEFAULT_SONG_FILTER, filterUnassigned: prev.filterUnassigned }));
+          setRightSelection(new Set([rowIndex]));
+          setRightRevealRequest({ rowKey: rowIndex, nonce });
+          lastClickedVisibleIdxRef.current.right = rowIndex;
+        }
+        return;
+      }
+
+      const targetSide: PaneSide =
+        activePane === 'left' && resolvedLeftSourceId === 'library'
+          ? 'left'
+          : activePane === 'right' && resolvedRightSourceId === 'library'
+          ? 'right'
+          : resolvedRightSourceId === 'library'
+          ? 'right'
+          : resolvedLeftSourceId === 'library'
+          ? 'left'
+          : activePane;
+
+      const currentPaneFilter = targetSide === 'left' ? leftFilter : rightFilter;
+      const wouldHideUnassigned =
+        libraryFilterUnassigned && assignedSongIds.has(item.songId);
+      const needsFilterReset =
+        wouldHideUnassigned ||
+        !matchesSongFilter(item.song, item.songId, currentPaneFilter, assignedSongIds, true);
+
+      setActivePane(targetSide);
+      if (needsFilterReset) {
+        if (wouldHideUnassigned) {
+          setLeftFilter((prev) => ({ ...prev, filterUnassigned: false }));
+          setRightFilter((prev) => ({ ...prev, filterUnassigned: false }));
+        }
+        if (targetSide === 'left') {
+          setLeftFilter(DEFAULT_SONG_FILTER);
+        } else {
+          setRightFilter(DEFAULT_SONG_FILTER);
+        }
+      }
+
+      if (targetSide === 'left') {
+        setLeftSourceId('library');
+        setLeftSelection(new Set([item.songId]));
+        setLeftRevealRequest({ rowKey: item.songId, nonce });
+        lastClickedVisibleIdxRef.current.left = null;
+      } else {
+        setRightSourceId('library');
+        setRightSelection(new Set([item.songId]));
+        setRightRevealRequest({ rowKey: item.songId, nonce });
+        lastClickedVisibleIdxRef.current.right = null;
+      }
+    },
+    [
+      activePane,
+      resolvedLeftSourceId,
+      resolvedRightSourceId,
+      leftFilter,
+      rightFilter,
+      libraryFilterUnassigned,
+      assignedSongIds,
+    ]
+  );
 
   // Start fresh: clear main event name & date and create 1..9 + Lidovky + Zbytek
   const handleStartFresh = () => {
@@ -1626,8 +1837,9 @@ function SetlistStudio() {
       recordHistory('Import setlistu');
     }
     if (result.sets && result.sets.length > 0) {
-      setSets(result.sets);
-      setLeftSourceId(result.sets[0].id);
+      const normalizedSets = renumberSets(result.sets);
+      setSets(normalizedSets);
+      setLeftSourceId(normalizedSets[0].id);
       setRightSourceId('library');
       setLeftSelection(new Set());
       setRightSelection(new Set());
@@ -2264,14 +2476,25 @@ function SetlistStudio() {
         filter={activeFilter}
         onFilterChange={setActiveFilter}
         onResetFilters={() => {
-          setActiveFilter((prev) => ({
-            ...DEFAULT_SONG_FILTER,
-            searchQuery: prev.searchQuery,
-          }));
+          setLeftFilter((prev) => ({ ...prev, filterUnassigned: false }));
+          setRightFilter((prev) => ({ ...prev, filterUnassigned: false }));
+          setActiveFilter(DEFAULT_SONG_FILTER);
           handleSelectOnlyDefaultLibrary();
         }}
+        libraryFilterUnassigned={libraryFilterUnassigned}
+        onToggleLibraryUnassigned={handleToggleLibraryUnassigned}
         categoryOptions={categoryOptions}
         singers={singers}
+        searchDraft={searchDraft}
+        onSearchDraftChange={setSearchDraft}
+        submittedSearchQuery={submittedSearchQuery}
+        isSearchPopupOpen={isSearchPopupOpen}
+        onSubmitGlobalSearch={handleSubmitGlobalSearch}
+        onClearGlobalSearch={handleClearGlobalSearch}
+        onCloseSearchPopup={handleCloseSearchPopup}
+        globalSearchResults={globalSearchResults}
+        onSelectSearchResult={handleSelectSearchResult}
+        activeLibraryLabel={libraryOptionLabel}
         libraries={libraries}
         selectedLibraryIds={effectiveSelectedLibraryIds}
         onToggleLibrary={handleToggleLibrary}
@@ -2299,6 +2522,7 @@ function SetlistStudio() {
             targetSetSongIds={leftTargetSetSongIds}
             targetSetName={rightPaneData.setGroup?.name}
             assignedSongIds={assignedSongIds}
+            revealRequest={leftRevealRequest}
             onActivate={() => setActivePane('left')}
             onChangeSource={(id) => handleChangePaneSource('left', id)}
             onToggleRow={(rowKey, visibleIndex, isShiftKey) =>
@@ -2306,7 +2530,17 @@ function SetlistStudio() {
             }
             onReorderSong={(oldIdx, newIdx) => handlePaneReorder('left', oldIdx, newIdx)}
             onOpenManualPair={setPairingSong}
-            onClearFilter={() => setLeftFilter(DEFAULT_SONG_FILTER)}
+            onClearFilter={() => {
+              if (resolvedLeftSourceId === 'library') {
+                setLeftFilter(DEFAULT_SONG_FILTER);
+                setRightFilter((prev) => ({ ...prev, filterUnassigned: false }));
+              } else {
+                setLeftFilter((prev) => ({
+                  ...DEFAULT_SONG_FILTER,
+                  filterUnassigned: prev.filterUnassigned,
+                }));
+              }
+            }}
             onSyncDatabase={() => handleSyncDatabase(true)}
           />
 
@@ -2327,6 +2561,7 @@ function SetlistStudio() {
             targetSetSongIds={rightTargetSetSongIds}
             targetSetName={leftPaneData.setGroup?.name}
             assignedSongIds={assignedSongIds}
+            revealRequest={rightRevealRequest}
             onActivate={() => setActivePane('right')}
             onChangeSource={(id) => handleChangePaneSource('right', id)}
             onToggleRow={(rowKey, visibleIndex, isShiftKey) =>
@@ -2334,7 +2569,17 @@ function SetlistStudio() {
             }
             onReorderSong={(oldIdx, newIdx) => handlePaneReorder('right', oldIdx, newIdx)}
             onOpenManualPair={setPairingSong}
-            onClearFilter={() => setRightFilter(DEFAULT_SONG_FILTER)}
+            onClearFilter={() => {
+              if (resolvedRightSourceId === 'library') {
+                setRightFilter(DEFAULT_SONG_FILTER);
+                setLeftFilter((prev) => ({ ...prev, filterUnassigned: false }));
+              } else {
+                setRightFilter((prev) => ({
+                  ...DEFAULT_SONG_FILTER,
+                  filterUnassigned: prev.filterUnassigned,
+                }));
+              }
+            }}
             onSyncDatabase={() => handleSyncDatabase(true)}
           />
         </div>

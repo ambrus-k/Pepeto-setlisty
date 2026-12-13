@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Search, X, Check, AlertTriangle, Link2 } from 'lucide-react';
-import { Song } from '../types';
+import { Song, getSongDisplayNumber } from '../types';
 import { cleanTitleForPdf } from '../services/exportGenerator';
+import { normalizeSearchText } from '../utils/songFilters';
 
 interface ManualPairModalProps {
   isOpen: boolean;
@@ -37,15 +38,24 @@ export const ManualPairModal: React.FC<ManualPairModalProps> = ({
   }, [isOpen, unmatchedSong]);
 
   const filteredMasterSongs = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(query);
     if (!q) return masterSongs.slice(0, 30);
+    const tokens = q.split(/\s+/).filter(Boolean);
 
     return masterSongs
       .filter((s) => {
-        const idMatch = String(s.id).includes(q);
-        const titleMatch = s.pdf_title.toLowerCase().includes(q);
-        const mssMatch = s.mss_title.toLowerCase().includes(q);
-        return idMatch || titleMatch || mssMatch;
+        const displayNum = getSongDisplayNumber(s);
+        const fields = [
+          String(displayNum),
+          `#${displayNum}`,
+          String(s.id),
+          normalizeSearchText(s.pdf_title),
+          normalizeSearchText(s.mss_title),
+          normalizeSearchText(s.cleanTitle),
+          normalizeSearchText(s.artist),
+          normalizeSearchText(s.originalArtist),
+        ].filter(Boolean);
+        return tokens.every((token) => fields.some((f) => f.includes(token)));
       })
       .slice(0, 50);
   }, [masterSongs, query]);

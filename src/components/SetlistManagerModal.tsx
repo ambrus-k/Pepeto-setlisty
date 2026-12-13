@@ -30,9 +30,17 @@ import {
   Clock,
   Music,
   RotateCcw,
+  RefreshCw,
 } from 'lucide-react';
 import { SetlistGroup } from '../types';
-import { getNextSetName } from '../utils/setlistHelpers';
+import {
+  composeNumberedSetName,
+  extractSetCustomLabel,
+  formatSetOrderNumber,
+  isLidovkySetName,
+  isTrailingSpecialSet,
+  isZbytekSetName,
+} from '../utils/setlistHelpers';
 
 interface SetlistManagerModalProps {
   isOpen: boolean;
@@ -53,13 +61,17 @@ const COLOR_PRESETS: { value: string | undefined; label: string; swatch: string 
   { value: '#cbd5e1', label: 'Šedá', swatch: '#cbd5e1' },
 ];
 
+interface DraftSetItem extends SetlistGroup {
+  customLabel: string;
+}
+
 interface SortableSetItemProps {
-  set: SetlistGroup;
+  set: DraftSetItem;
   index: number;
   totalCount: number;
   isColorOpen: boolean;
   onToggleColorPicker: () => void;
-  onRename: (name: string) => void;
+  onRename: (customLabel: string) => void;
   onChangeColor: (color: string | undefined) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
@@ -119,8 +131,11 @@ const SortableSetRow: React.FC<SortableSetItemProps> = ({
             <GripVertical className="w-4 h-4" />
           </div>
 
-          <span className="w-5 text-right font-mono text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">
-            {index + 1}.
+          <span
+            className="px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-700/60 font-mono text-xs font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums shrink-0"
+            title={`Automatické pořadové číslo setu: ${formatSetOrderNumber(index)}`}
+          >
+            {formatSetOrderNumber(index)}
           </span>
 
           {/* Color Dot Picker Trigger */}
@@ -134,7 +149,7 @@ const SortableSetRow: React.FC<SortableSetItemProps> = ({
             }`}
             style={{ backgroundColor: set.color || '#6366f1' }}
             title="Změnit barvu štítku setlistu"
-            aria-label={`Barva setlistu ${set.name}`}
+            aria-label={`Barva setlistu ${composeNumberedSetName(index, set.customLabel)}`}
           >
             {!set.color && (
               <span className="w-2 h-2 rounded-full bg-white/80" />
@@ -142,14 +157,14 @@ const SortableSetRow: React.FC<SortableSetItemProps> = ({
           </button>
         </div>
 
-        {/* Editable Name Input */}
+        {/* Editable Custom Label Input (placed after automatic order number) */}
         <div className="flex-1 min-w-[10rem] flex items-center gap-2">
           <input
             type="text"
-            value={set.name}
+            value={set.customLabel}
             autoFocus={autoFocus}
             onChange={(e) => onRename(e.target.value)}
-            placeholder={`${index + 1}`}
+            placeholder="Volitelný název za číslem (prázdné = jen číslo)..."
             className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-sm font-semibold text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
           />
         </div>
@@ -264,18 +279,30 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
   onSaveSets,
   onStartFresh,
 }) => {
-  const [draftSets, setDraftSets] = useState<SetlistGroup[]>([]);
+  const [draftSets, setDraftSets] = useState<DraftSetItem[]>([]);
   const [openColorId, setOpenColorId] = useState<string | null>(null);
   const [newlyAddedId, setNewlyAddedId] = useState<string | null>(null);
   const [isConfirmingReset, setIsConfirmingReset] = useState(false);
+  const [namesResetNotice, setNamesResetNotice] = useState(false);
   const [pendingDuplicateIndex, setPendingDuplicateIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setDraftSets(sets.map((s) => ({ ...s, songIds: [...s.songIds] })));
+      setDraftSets(
+        sets.map((s, idx) => {
+          const customLabel = extractSetCustomLabel(s.name);
+          return {
+            ...s,
+            songIds: [...s.songIds],
+            customLabel,
+            name: composeNumberedSetName(idx, customLabel),
+          };
+        })
+      );
       setOpenColorId(null);
       setNewlyAddedId(null);
       setIsConfirmingReset(false);
+      setNamesResetNotice(false);
       setPendingDuplicateIndex(null);
     }
   }, [isOpen, sets]);
@@ -315,8 +342,19 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
     });
   };
 
-  const handleRename = (id: string, name: string) => {
-    setDraftSets((prev) => prev.map((s) => (s.id === id ? { ...s, name } : s)));
+  const handleRename = (id: string, customLabel: string) => {
+    setNamesResetNotice(false);
+    setDraftSets((prev) =>
+      prev.map((s, idx) =>
+        s.id === id
+          ? {
+              ...s,
+              customLabel,
+              name: composeNumberedSetName(idx, extractSetCustomLabel(customLabel)),
+            }
+          : s
+      )
+    );
   };
 
   const handleChangeColor = (id: string, color: string | undefined) => {
@@ -340,9 +378,12 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
     const source = draftSets[index];
     if (!source) return;
     const copyId = `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const clone: SetlistGroup = {
+    const baseLabel = source.customLabel.trim();
+    const copyLabel = baseLabel ? `${baseLabel} (kopie)` : '(kopie)';
+    const clone: DraftSetItem = {
       id: copyId,
-      name: `${source.name.trim() || 'Set'} (kopie)`,
+      name: composeNumberedSetName(index + 1, copyLabel),
+      customLabel: copyLabel,
       songIds: includeSongs ? [...source.songIds] : [],
       color: source.color,
       isFixed: false,
@@ -379,21 +420,53 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
 
   const handleAddSet = () => {
     const newId = `set-${Date.now()}`;
-    const newSet: SetlistGroup = {
-      id: newId,
-      name: getNextSetName(draftSets),
-      songIds: [],
-      isFixed: false,
-    };
-    setDraftSets((prev) => [...prev, newSet]);
+    setDraftSets((prev) => {
+      let insertIdx = prev.length;
+      while (insertIdx > 0 && isTrailingSpecialSet({ name: prev[insertIdx - 1].customLabel || prev[insertIdx - 1].name, isFixed: prev[insertIdx - 1].isFixed })) {
+        insertIdx--;
+      }
+      const newSet: DraftSetItem = {
+        id: newId,
+        name: formatSetOrderNumber(insertIdx),
+        customLabel: '',
+        songIds: [],
+        isFixed: false,
+      };
+      return [...prev.slice(0, insertIdx), newSet, ...prev.slice(insertIdx)];
+    });
     setNewlyAddedId(newId);
+    setNamesResetNotice(false);
+  };
+
+  const handleResetNames = () => {
+    setDraftSets((prev) =>
+      prev.map((item, idx) => {
+        const isLidovky = isLidovkySetName(item.customLabel) || isLidovkySetName(item.name);
+        const isZbytek = isZbytekSetName(item.customLabel) || isZbytekSetName(item.name);
+        const nextLabel = isLidovky ? 'Lidovky' : isZbytek ? 'Zbytek' : '';
+        return {
+          ...item,
+          customLabel: nextLabel,
+          name: composeNumberedSetName(idx, nextLabel),
+          isFixed: false,
+        };
+      })
+    );
+    setIsConfirmingReset(false);
+    setPendingDuplicateIndex(null);
+    setNamesResetNotice(true);
   };
 
   const handleSave = () => {
-    const sanitized = draftSets.map((s, idx) => ({
-      ...s,
-      name: s.name.trim() || `${idx + 1}`,
-    }));
+    const sanitized: SetlistGroup[] = draftSets.map((item, idx) => {
+      const { customLabel, ...rest } = item;
+      const cleanLabel = extractSetCustomLabel(customLabel);
+      return {
+        ...rest,
+        name: composeNumberedSetName(idx, cleanLabel),
+        isFixed: false,
+      };
+    });
     onSaveSets(sanitized);
     onClose();
   };
@@ -509,11 +582,19 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
             </div>
           )}
 
+          {namesResetNotice && (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700/60 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200 animate-fadeIn">
+              <span>
+                <strong className="font-bold">Názvy obnoveny:</strong> nastavena výchozí řada (01, 02… + Lidovky + Zbytek). Skladby zůstaly zachovány – potvrďte kliknutím na <strong>Uložit změny</strong>.
+              </span>
+            </div>
+          )}
+
           {isConfirmingReset && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700/70 px-3 py-2 animate-fadeIn">
               <div className="text-xs text-rose-800 dark:text-rose-200">
                 <strong className="font-bold">Začít od nuly?</strong> Vytvoří se prázdné{' '}
-                <span className="font-semibold">1–9, Lidovky (výchozí písně), Zbytek</span> a smaže se název akce.
+                <span className="font-semibold">01–09, 10 Lidovky (výchozí písně), 11 Zbytek</span> a smaže se název akce.
               </div>
               <div className="flex items-center gap-1.5 ml-auto shrink-0">
                 <button
@@ -552,13 +633,23 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
 
               <button
                 type="button"
+                onClick={handleResetNames}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-600/60 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 px-3 py-2 text-xs font-bold text-amber-800 dark:text-amber-200 transition cursor-pointer active:scale-95"
+                title="Ponechat všechny skladby, pouze vrátit názvy setů na výchozí řadu (01, 02… + Lidovky + Zbytek)"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Obnovit názvy</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsConfirmingReset((prev) => !prev)}
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer active:scale-95 ${
                   isConfirmingReset
                     ? 'bg-rose-600 border-rose-600 text-white'
                     : 'border-rose-300 dark:border-rose-700/70 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300'
                 }`}
-                title="Vymazat název setlistu a vytvořit prázdné 1–9, Lidovky (výchozí písně) a Zbytek"
+                title="Vymazat název setlistu a vytvořit prázdné 01–09, 10 Lidovky (výchozí písně) a 11 Zbytek"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Začít znovu</span>

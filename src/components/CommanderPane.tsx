@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -56,6 +56,7 @@ interface CommanderPaneProps {
   targetSetSongIds?: Set<number>;
   targetSetName?: string;
   assignedSongIds: Map<number, string>;
+  revealRequest?: { rowKey: number; nonce: number } | null;
 
   onActivate: () => void;
   onChangeSource: (newSourceId: string) => void;
@@ -143,6 +144,7 @@ const SongRowContent: React.FC<SongRowCardProps> = ({
     <div
       ref={setNodeRef}
       style={style}
+      data-row-key={String(rowKey)}
       onClick={(e) => {
         onToggle(rowKey, visibleIndex, e.shiftKey);
       }}
@@ -373,6 +375,7 @@ export const CommanderPane: React.FC<CommanderPaneProps> = ({
   targetSetSongIds,
   targetSetName,
   assignedSongIds,
+  revealRequest,
   onActivate,
   onChangeSource,
   onToggleRow,
@@ -383,6 +386,20 @@ export const CommanderPane: React.FC<CommanderPaneProps> = ({
 }) => {
   const isLibrary = sourceId === 'library';
   const totalMinutes = !isLibrary ? Math.round(totalSourceCount * 3.75) : 0;
+  const listContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!revealRequest) return;
+    const raf = requestAnimationFrame(() => {
+      const target = listContainerRef.current?.querySelector(
+        `[data-row-key="${revealRequest.rowKey}"]`
+      );
+      if (target instanceof HTMLElement) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [revealRequest]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -538,6 +555,7 @@ export const CommanderPane: React.FC<CommanderPaneProps> = ({
 
       {/* Scrollable Song List Body (overscroll-y-contain prevents accidental pull-to-refresh mid-scroll on Android) */}
       <div
+        ref={listContainerRef}
         role="listbox"
         aria-multiselectable="true"
         className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain divide-y divide-slate-200/75 dark:divide-slate-800/80 bg-white dark:bg-slate-900/60"

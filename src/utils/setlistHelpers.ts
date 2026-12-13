@@ -15,8 +15,67 @@ export function isTrailingSpecialSet(set: Pick<SetlistGroup, 'name' | 'isFixed'>
   return Boolean(set.isFixed || isLidovkySetName(set.name) || isZbytekSetName(set.name));
 }
 
+export function formatSetOrderNumber(index: number): string {
+  return String(index + 1).padStart(2, '0');
+}
+
+export function extractSetCustomLabel(rawName: string): string {
+  const trimmed = (rawName || '').trim();
+  if (!trimmed) return '';
+  if (/^\d+$/.test(trimmed) || /^(?:set(?:list)?|list)\s*\d+$/i.test(trimmed)) {
+    return '';
+  }
+
+  const prefixMatch = trimmed.match(/^0*\d{1,3}(?:\s*[-–—]\s*|\s+)(.+)$/);
+  if (prefixMatch) {
+    const rest = prefixMatch[1].trim();
+    if (!rest || /^\d+$/.test(rest) || /^(?:set(?:list)?|list)\s*\d+$/i.test(rest)) {
+      return '';
+    }
+    return rest;
+  }
+
+  return trimmed;
+}
+
+export function composeNumberedSetName(index: number, customLabel?: string): string {
+  const prefix = formatSetOrderNumber(index);
+  const clean = (customLabel || '').trim();
+  return clean ? `${prefix} ${clean}` : prefix;
+}
+
+export function renumberSets(sets: SetlistGroup[]): SetlistGroup[] {
+  return sets.map((s, idx) => {
+    const label = extractSetCustomLabel(s.name);
+    const nextName = composeNumberedSetName(idx, label);
+    if (s.name === nextName && s.isFixed === false) {
+      return s;
+    }
+    return {
+      ...s,
+      name: nextName,
+      isFixed: false,
+    };
+  });
+}
+
+export function resetSetNamesToDefault(sets: SetlistGroup[]): SetlistGroup[] {
+  return sets.map((s, idx) => {
+    const label = isLidovkySetName(s.name)
+      ? 'Lidovky'
+      : isZbytekSetName(s.name)
+      ? 'Zbytek'
+      : '';
+    return {
+      ...s,
+      name: composeNumberedSetName(idx, label),
+      isFixed: false,
+    };
+  });
+}
+
 /**
- * Creates the default setlist structure: 1, 2, 3, 4, 5, 6, 7, 8, 9, Lidovky (with default folk songs), Zbytek.
+ * Creates the default setlist structure: 01..09, 10 Lidovky (with default folk songs), 11 Zbytek.
  * All sets have isFixed: false so any set (including Lidovky and Zbytek) can be deleted.
  */
 export function createDefaultSets(isPepeto = true, idPrefix?: string): SetlistGroup[] {
@@ -24,7 +83,7 @@ export function createDefaultSets(isPepeto = true, idPrefix?: string): SetlistGr
 
   const numbered: SetlistGroup[] = Array.from({ length: 9 }, (_, i) => ({
     id: makeId(String(i + 1)),
-    name: String(i + 1),
+    name: formatSetOrderNumber(i),
     songIds: [],
     isFixed: false,
   }));
@@ -34,7 +93,7 @@ export function createDefaultSets(isPepeto = true, idPrefix?: string): SetlistGr
       ...numbered,
       {
         id: makeId('zbytek'),
-        name: 'Zbytek',
+        name: composeNumberedSetName(numbered.length, 'Zbytek'),
         isFixed: false,
         songIds: [],
         color: '#cbd5e1',
@@ -46,14 +105,14 @@ export function createDefaultSets(isPepeto = true, idPrefix?: string): SetlistGr
     ...numbered,
     {
       id: makeId('lidovky'),
-      name: 'Lidovky',
+      name: composeNumberedSetName(numbered.length, 'Lidovky'),
       isFixed: false,
       songIds: [...DEFAULT_LIDOVKY_SONG_IDS],
       color: '#fef08a',
     },
     {
       id: makeId('zbytek'),
-      name: 'Zbytek',
+      name: composeNumberedSetName(numbered.length + 1, 'Zbytek'),
       isFixed: false,
       songIds: [],
       color: '#cbd5e1',
@@ -62,31 +121,10 @@ export function createDefaultSets(isPepeto = true, idPrefix?: string): SetlistGr
 }
 
 /**
- * Generates the next available numeric set name (e.g. "10") based on existing set names.
+ * Generates the next sequential 2-digit set name based on existing sets count.
  */
 export function getNextSetName(sets: Pick<SetlistGroup, 'name'>[]): string {
-  const existingNames = new Set(sets.map((s) => s.name.trim()));
-  let maxNum = 0;
-
-  for (const s of sets) {
-    const trimmed = s.name.trim();
-    if (/^\d+$/.test(trimmed)) {
-      const val = parseInt(trimmed, 10);
-      if (val > maxNum) maxNum = val;
-    } else {
-      const legacyMatch = trimmed.match(/^set(?:list)?\s+(\d+)$/i);
-      if (legacyMatch) {
-        const val = parseInt(legacyMatch[1], 10);
-        if (val > maxNum) maxNum = val;
-      }
-    }
-  }
-
-  let candidate = Math.max(1, maxNum + 1);
-  while (existingNames.has(String(candidate))) {
-    candidate++;
-  }
-  return String(candidate);
+  return formatSetOrderNumber(sets.length);
 }
 
 export interface DuplicateConflictItem {

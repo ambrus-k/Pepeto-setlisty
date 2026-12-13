@@ -5,6 +5,11 @@ import type { SetlistGroup, Song } from '../types/index.ts';
 import { getSongDisplayNumber } from '../types/index.ts';
 import { CZECH_FONT_BOLD_BASE64, CZECH_FONT_REGULAR_BASE64 } from './czechFontBase64';
 import { composeEventFileBaseName, formatCzechDate } from '../utils/eventMetadata.ts';
+import {
+  composeNumberedSetName,
+  extractSetCustomLabel,
+  formatSetOrderNumber,
+} from '../utils/setlistHelpers.ts';
 
 // Resilient class constructor resolution across Vite (browser ESM) and Node.js (tsx / CommonJS)
 const JsPDFConstructor: new (...args: any[]) => JsPdfType =
@@ -142,11 +147,11 @@ export function generateMssXml(
   const setsToExport = activeSets.length > 0 ? activeSets : sets;
 
   setsToExport.forEach((set, index) => {
-    const numPrefix = String(index + 1).padStart(2, '0');
-    let setlistName = `${numPrefix} ${safeProjectName}`;
-    if (!/^(?:set(?:list)?\s+)?\d+$/i.test(set.name.trim())) {
-      setlistName = `${numPrefix} ${safeProjectName} - ${set.name}`;
-    }
+    const numPrefix = formatSetOrderNumber(index);
+    const customLabel = extractSetCustomLabel(set.name);
+    const setlistName = customLabel
+      ? `${numPrefix} ${customLabel} ${safeProjectName}`
+      : `${numPrefix} ${safeProjectName}`;
 
     xml += `  <Setlist>\n`;
     xml += `    <Name>${escapeXml(setlistName)}</Name>\n`;
@@ -219,11 +224,8 @@ export async function generatePdf(
       doc.addPage();
     }
 
-    // Determine Set Title: "List 1", "List 2", "Lidovky", "Zbytek"
-    let listTitle = set.name;
-    if (/^set(?:list)?\s+\d+/i.test(set.name.trim())) {
-      listTitle = set.name.trim().replace(/^set(?:list)?\s+/i, 'List ');
-    }
+    // Determine Set Title: "01", "02", "02 Dechovka", "10 Lidovky", "11 Zbytek"
+    const listTitle = composeNumberedSetName(setIndex, extractSetCustomLabel(set.name));
 
     // Page Header: centered List title
     doc.setFont(fontName, 'bold');

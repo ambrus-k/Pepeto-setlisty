@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { DOMParser as XmlDomParser } from '@xmldom/xmldom';
 import type { Song, SetlistGroup } from '../types/index.ts';
 import {
   cleanSongTitle,
@@ -8,7 +9,9 @@ import {
   normalizeHexColor,
 } from './parser';
 import { parseExcelAllStyles } from './excelStyleParser';
-import { splitEventNameAndDate } from '../utils/eventMetadata.ts';
+import { composeEventFileBaseName, splitEventNameAndDate } from '../utils/eventMetadata.ts';
+import { composeNumberedSetName, extractSetCustomLabel } from '../utils/setlistHelpers.ts';
+import { normalizeSearchText } from '../utils/songFilters.ts';
 
 export interface UnmatchedSongItem {
   tempId: number;
@@ -206,6 +209,140 @@ export function matchSongToMaster(
 }
 
 /**
+ * Detects an internal event name from MSS <Name> tags when the filename is missing/generic
+ * or when all sets share the same event wrapper.
+ */
+function detectEventNameCandidateFromSetNames(rawSetNames: string[]): string {
+  const plainCounts = new Map<string, { raw: string; count: number }>();
+
+  for (const raw of rawSetNames) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+
+    // 1. Legacy dashed format: "01 Oleško 22.08.2026 - Set 1" or "... - Lidovky"
+    const dashMatch = trimmed.match(
+      /^\d{1,3}\s+(.+?)\s*[-–—]\s*(?:Set(?:list)?\s*\d+|List\s*\d+|\d+|Lidovky|Zbytek)$/i
+    );
+    if (dashMatch && dashMatch[1] && dashMatch[1].trim().length > 2) {
+      return dashMatch[1].trim();
+    }
+
+    // 2. New format with Lidovky/Zbytek prefix: "09 Lidovky Dobříň 13.02.2027"
+    const specialPrefixMatch = trimmed.match(
+      /^\d{1,3}\s+(?:Lidovky|Zbytek)\s*[-–—]?\s+(.+)$/i
+    );
+    if (specialPrefixMatch && specialPrefixMatch[1] && specialPrefixMatch[1].trim().length > 2) {
+      return specialPrefixMatch[1].trim();
+    }
+
+    // 3. Repeated plain suffix after leading set number: "01 Dobříň 13.02.2027"
+    const stripped = trimmed.replace(/^\d{1,3}\s+/, '').trim();
+    if (
+      stripped.length > 2 &&
+      !/^(?:set(?:list)?\s*\d+|list\s*\d+|\d+|lidovk[ay]?|zbytek)$/i.test(stripped)
+    ) {
+      const key = normalizeSearchText(stripped);
+      const prev = plainCounts.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        plainCounts.set(key, { raw: stripped, count: 1 });
+      }
+    }
+  }
+
+  for (const entry of plainCounts.values()) {
+    if (entry.count >= 2) {
+      return entry.raw;
+    }
+  }
+
+  return '';
+}
+
+function normalizePhraseWhitespace(value: string): string {
+  return normalizeSearchText(value).replace(/\s+/g, ' ').trim();
+}
+
+function matchesKnownEventPhrase(candidate: string, knownPhrases: string[]): boolean {
+  const normCand = normalizePhraseWhitespace(candidate);
+  if (!normCand) return false;
+
+  const splitCand = splitEventNameAndDate(candidate);
+  const normCandBase = normalizePhraseWhitespace(splitCand.eventName);
+
+  for (const phrase of knownPhrases) {
+    const normPhrase = normalizePhraseWhitespace(phrase);
+    if (!normPhrase) continue;
+    if (normCand === normPhrase) return true;
+
+    const splitPhrase = splitEventNameAndDate(phrase);
+    const normPhraseBase = normalizePhraseWhitespace(splitPhrase.eventName);
+    if (normCandBase && normPhraseBase && normCandBase === normPhraseBase) {
+      if (!splitCand.eventDate || !splitPhrase.eventDate || splitCand.eventDate === splitPhrase.eventDate) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Extracts only the genuine custom set label from a MobileSheets <Name> tag,
+ * ensuring the main event/playlist name never leaks into individual set names.
+ */
+function extractImportedMssSetCustomLabel(rawSetName: string, knownPhrases: string[]): string {
+  const trimmed = (rawSetName || '').trim();
+  if (!trimmed || /^\d+$/.test(trimmed) || /^(?:set(?:list)?|list)\s*\d+$/i.test(trimmed)) {
+    return '';
+  }
+
+  const leadMatch = trimmed.match(/^0*\d{1,3}(?:\s*[-–—]\s*|\s+)(.+)$/);
+  const rest = leadMatch ? leadMatch[1].trim() : trimmed;
+  if (!rest || /^\d+$/.test(rest) || /^(?:set(?:list)?|list)\s*\d+$/i.test(rest)) {
+    return '';
+  }
+
+  // 1. Exact match with main event name -> pure numbered set (no custom label)
+  if (matchesKnownEventPhrase(rest, knownPhrases)) {
+    return '';
+  }
+
+  // 2. Dashed wrapper: "Event - Set 1" / "Event - Lidovky" / "Dechovka - Event"
+  const dashSplitMatch = rest.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (dashSplitMatch) {
+    const leftPart = dashSplitMatch[1].trim();
+    const rightPart = dashSplitMatch[2].trim();
+    if (matchesKnownEventPhrase(leftPart, knownPhrases)) {
+      return extractSetCustomLabel(rightPart);
+    }
+    if (matchesKnownEventPhrase(rightPart, knownPhrases)) {
+      return extractSetCustomLabel(leftPart);
+    }
+  }
+
+  // 3. Space-separated wrapper: "Dechovka Dobříň 13.02.2027" or "Lidovky Dobříň 13.02.2027"
+  const words = rest.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    for (let i = 1; i < words.length; i++) {
+      const prefix = words.slice(0, i).join(' ').replace(/[\s\-–—]+$/, '').trim();
+      const suffix = words.slice(i).join(' ').replace(/^[\s\-–—]+/, '').trim();
+
+      if (suffix && matchesKnownEventPhrase(suffix, knownPhrases)) {
+        return extractSetCustomLabel(prefix);
+      }
+      if (prefix && matchesKnownEventPhrase(prefix, knownPhrases)) {
+        return extractSetCustomLabel(suffix);
+      }
+    }
+  }
+
+  // 4. Genuine custom/foreign set name from the .mss file
+  return extractSetCustomLabel(rest);
+}
+
+/**
  * Parses MobileSheets (.mss) XML file with full support for any number of <Setlist> and <Song> nodes.
  */
 export function importMssText(
@@ -218,12 +355,7 @@ export function importMssText(
   if (typeof window !== 'undefined' && typeof window.DOMParser !== 'undefined') {
     parser = new window.DOMParser();
   } else {
-    try {
-      const { DOMParser: XmlDomParser } = require('@xmldom/xmldom');
-      parser = new XmlDomParser();
-    } catch {
-      throw new Error('Nativní DOMParser není v tomto prostředí dostupný.');
-    }
+    parser = new XmlDomParser();
   }
 
   const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
@@ -245,7 +377,38 @@ export function importMssText(
     throw new Error('V souboru .mss nebyl nalezen žádný uzel <Setlist>.');
   }
 
-  let eventNameCandidate = '';
+  const rawSetNames = setlistNodes.map(
+    (setNode: any, setIdx: number) => getTagText(setNode, 'Name') || String(setIdx + 1)
+  );
+  const fileStem = defaultFileName.replace(/\.(mss|xml)$/i, '').trim();
+  const isGenericFileStem = !fileStem || /^importovan[yý]\s+setlist$/i.test(fileStem);
+  const eventNameCandidate = detectEventNameCandidateFromSetNames(rawSetNames);
+
+  const rawCleanEventName =
+    (!isGenericFileStem ? fileStem : '') ||
+    eventNameCandidate ||
+    'Importovaný setlist';
+  const splitFromPrimary = splitEventNameAndDate(rawCleanEventName);
+  const splitFromCandidate = eventNameCandidate ? splitEventNameAndDate(eventNameCandidate) : { eventName: '' };
+  const splitFromFile = splitEventNameAndDate(defaultFileName);
+  const cleanEventName = splitFromPrimary.eventName || rawCleanEventName;
+  const eventDate =
+    splitFromPrimary.eventDate || splitFromFile.eventDate || splitFromCandidate.eventDate;
+
+  const knownEventPhrases = Array.from(
+    new Set(
+      [
+        !isGenericFileStem ? fileStem : '',
+        eventNameCandidate,
+        cleanEventName,
+        composeEventFileBaseName(cleanEventName, eventDate, ''),
+        splitFromCandidate.eventName,
+      ]
+        .map((p) => (p || '').trim())
+        .filter((p) => p.length > 0)
+    )
+  );
+
   const newSets: SetlistGroup[] = [];
   const newSongs: Song[] = [];
   const unmatchedList: UnmatchedSongItem[] = [];
@@ -256,26 +419,9 @@ export function importMssText(
   let matchedCount = 0;
 
   setlistNodes.forEach((setNode: any, setIdx: number) => {
-    const rawSetName = getTagText(setNode, 'Name') || String(setIdx + 1);
-
-    // Detect overall event name from set name pattern, e.g. "01 Oleško 22.08.2026 - Set 1"
-    if (!eventNameCandidate) {
-      const eventMatch = rawSetName.match(/^\d{1,3}\s+(.*?)(?:\s*-\s*(?:Set\s*\d+|List\s*\d+|\d+|Lidovky|Zbytek))?$/i);
-      if (eventMatch && eventMatch[1] && eventMatch[1].trim().length > 2) {
-        eventNameCandidate = eventMatch[1].trim();
-      }
-    }
-
-    // Clean set name
-    let cleanSetName = rawSetName.trim();
-    // If set name is formatted like "01 Oleško 22.08.2026 - Set 1", extract "Set 1"
-    const dashParts = cleanSetName.split(/\s*-\s*/);
-    if (dashParts.length > 1) {
-      cleanSetName = dashParts[dashParts.length - 1].trim();
-    } else {
-      // Remove leading number like "01 "
-      cleanSetName = cleanSetName.replace(/^\d{1,3}\s+/, '').trim() || cleanSetName;
-    }
+    const rawSetName = rawSetNames[setIdx];
+    const customLabel = extractImportedMssSetCustomLabel(rawSetName, knownEventPhrases);
+    const cleanSetName = composeNumberedSetName(setIdx, customLabel);
 
     const isLidovky = cleanSetName.toLowerCase().includes('lidovk');
     const isZbytek = cleanSetName.toLowerCase().includes('zbytek');
@@ -351,15 +497,6 @@ export function importMssText(
       songIds: setSongIds,
     });
   });
-
-  const rawCleanEventName =
-    eventNameCandidate ||
-    defaultFileName.replace(/\.(mss|xml)$/i, '').trim() ||
-    'Importovaný setlist';
-  const splitFromCandidate = splitEventNameAndDate(rawCleanEventName);
-  const splitFromFile = splitEventNameAndDate(defaultFileName);
-  const cleanEventName = splitFromCandidate.eventName || rawCleanEventName;
-  const eventDate = splitFromCandidate.eventDate || splitFromFile.eventDate;
 
   return {
     success: true,
@@ -557,9 +694,11 @@ export async function importXlsxBuffer(
       }
     });
 
+    const cleanSetName = composeNumberedSetName(sheetIdx, extractSetCustomLabel(sheetName));
+
     newSets.push({
       id: `set-${Date.now()}-${sheetIdx}-${Math.random().toString(36).substring(2, 5)}`,
-      name: sheetName,
+      name: cleanSetName,
       isFixed,
       color,
       songIds: setSongIds,
