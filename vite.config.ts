@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
@@ -5,7 +6,25 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const buildTime = new Date().toISOString();
+  let commitHash = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) || '';
+  if (!commitHash) {
+    try {
+      commitHash = execSync('git rev-parse --short HEAD', {
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+        .toString()
+        .trim();
+    } catch {
+      commitHash = 'local';
+    }
+  }
+
   return {
+    define: {
+      __APP_BUILD_TIME__: JSON.stringify(buildTime),
+      __APP_COMMIT_HASH__: JSON.stringify(commitHash || 'local'),
+    },
     plugins: [
       react(),
       tailwindcss(),

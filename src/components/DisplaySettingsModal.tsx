@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Settings, Sun, Moon, Type, RotateCcw, X, Check, RefreshCw, ShieldCheck, Database } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Settings, Sun, Moon, Type, RotateCcw, X, Check, RefreshCw, ShieldCheck, Database, Clock } from 'lucide-react';
 import {
   useDisplaySettings,
   FONT_SCALE_OPTIONS,
@@ -16,6 +16,21 @@ interface DisplaySettingsModalProps {
   onOpenAdminPanel?: () => void;
 }
 
+const APP_LOADED_AT = new Date();
+
+function formatCzechDateTime(dateInput: Date | string): string {
+  const parsed = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(parsed.getTime())) return 'Neznámé';
+  return parsed.toLocaleString('cs-CZ', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
 export const DisplaySettingsModal: React.FC<DisplaySettingsModalProps> = ({
   isOpen,
   onClose,
@@ -26,6 +41,30 @@ export const DisplaySettingsModal: React.FC<DisplaySettingsModalProps> = ({
   onOpenAdminPanel,
 }) => {
   const { theme, fontScale, setTheme, setFontScale, resetSettings } = useDisplaySettings();
+  const [isRefreshingApp, setIsRefreshingApp] = useState(false);
+
+  const buildTimeText = formatCzechDateTime(
+    typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_BUILD_TIME__ : APP_LOADED_AT
+  );
+  const loadedAtText = formatCzechDateTime(APP_LOADED_AT);
+  const commitHashText =
+    typeof __APP_COMMIT_HASH__ !== 'undefined' && __APP_COMMIT_HASH__
+      ? __APP_COMMIT_HASH__
+      : 'local';
+
+  const handleRefreshApp = async () => {
+    setIsRefreshingApp(true);
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((reg) => reg.update().catch(() => undefined)));
+      }
+    } catch {
+      // Ignore SW update check failures and proceed to reload
+    } finally {
+      window.location.reload();
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -222,6 +261,46 @@ export const DisplaySettingsModal: React.FC<DisplaySettingsModalProps> = ({
                 <span className="truncate">Ukázková skladba</span>
               </div>
             </div>
+          </div>
+
+          {/* App Version, Last Build & Last Reload Info */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Informace o aplikaci
+                </span>
+              </div>
+              <span className="rounded-md bg-slate-200/80 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-slate-600 dark:text-slate-300">
+                #{commitHashText}
+              </span>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">Poslední aktualizace (verze):</span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                  {buildTimeText}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">Naposledy obnoveno:</span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                  {loadedAtText}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRefreshApp}
+              disabled={isRefreshingApp}
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 transition shadow-2xs disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 ${isRefreshingApp ? 'animate-spin' : ''}`} />
+              <span>{isRefreshingApp ? 'Obnovuji aplikaci...' : 'Obnovit aplikaci'}</span>
+            </button>
           </div>
         </div>
 
