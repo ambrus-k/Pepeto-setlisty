@@ -227,16 +227,16 @@ function detectEventNameCandidateFromSetNames(rawSetNames: string[]): string {
       return dashMatch[1].trim();
     }
 
-    // 2. New format with Lidovky/Zbytek prefix: "09 Lidovky Dobříň 13.02.2027"
+    // 2. New format with Lidovky/Zbytek prefix: "09 - Lidovky - Dobříň 13.02.2027" or "09 Lidovky Dobříň 13.02.2027"
     const specialPrefixMatch = trimmed.match(
-      /^\d{1,3}\s+(?:Lidovky|Zbytek)\s*[-–—]?\s+(.+)$/i
+      /^\d{1,3}(?:\s*[-–—]\s*|\s+)(?:Lidovky|Zbytek)(?:\s*[-–—]\s*|\s+)(.+)$/i
     );
     if (specialPrefixMatch && specialPrefixMatch[1] && specialPrefixMatch[1].trim().length > 2) {
       return specialPrefixMatch[1].trim();
     }
 
-    // 3. Repeated plain suffix after leading set number: "01 Dobříň 13.02.2027"
-    const stripped = trimmed.replace(/^\d{1,3}\s+/, '').trim();
+    // 3. Repeated plain suffix after leading set number: "01 - Dobříň 13.02.2027" or "01 Dobříň 13.02.2027"
+    const stripped = trimmed.replace(/^\d{1,3}(?:\s*[-–—]\s*|\s+)/, '').trim();
     if (
       stripped.length > 2 &&
       !/^(?:set(?:list)?\s*\d+|list\s*\d+|\d+|lidovk[ay]?|zbytek)$/i.test(stripped)

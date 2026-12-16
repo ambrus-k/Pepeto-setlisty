@@ -8,7 +8,6 @@ import { composeEventFileBaseName, formatCzechDate } from '../utils/eventMetadat
 import {
   composeNumberedSetName,
   extractSetCustomLabel,
-  formatSetOrderNumber,
 } from '../utils/setlistHelpers.ts';
 
 // Resilient class constructor resolution across Vite (browser ESM) and Node.js (tsx / CommonJS)
@@ -121,7 +120,7 @@ export function cleanTitleForPdf(rawTitle: string, songId?: number): string {
  * <?xml version='1.0' encoding='UTF-8' standalone='no' ?>
  * <Setlists>
  *   <Setlist>
- *     <Name>01 Název akce</Name>
+ *     <Name>01 - Název akce</Name>
  *     <Song>
  *       <Title>mss_title</Title>
  *       <SongId>id</SongId>
@@ -147,11 +146,9 @@ export function generateMssXml(
   const setsToExport = activeSets.length > 0 ? activeSets : sets;
 
   setsToExport.forEach((set, index) => {
-    const numPrefix = formatSetOrderNumber(index);
     const customLabel = extractSetCustomLabel(set.name);
-    const setlistName = customLabel
-      ? `${numPrefix} ${customLabel} ${safeProjectName}`
-      : `${numPrefix} ${safeProjectName}`;
+    const setPrefix = composeNumberedSetName(index, customLabel);
+    const setlistName = `${setPrefix} - ${safeProjectName}`;
 
     xml += `  <Setlist>\n`;
     xml += `    <Name>${escapeXml(setlistName)}</Name>\n`;
