@@ -655,6 +655,144 @@ async function resolveYearlyPlaylistFolder(
 }
 
 /**
+ * Returns the canonical yearly MSS subfolder name (e.g. "Playlisty 2027_mss").
+ */
+export function getYearlyMssSubfolderName(yearFolderName: string, year?: number): string {
+  const baseName = (yearFolderName || (year ? `Playlisty ${year}` : 'Playlisty')).trim();
+  return `${baseName}_mss`;
+}
+
+/**
+ * Finds an existing yearly MSS subfolder (e.g. "Playlisty 2027_mss") from a folder listing.
+ */
+function findYearlyMssSubfolderFromEntries(
+  entries: any[],
+  yearFolderName: string,
+  year: number
+): { id: string; name: string } | undefined {
+  const folders = entries.filter(
+    (f) => f?.mimeType === 'application/vnd.google-apps.folder' && Boolean(f?.id)
+  );
+  if (folders.length === 0) return undefined;
+
+  const expectedNormalized = normalizeDriveFileName(
+    getYearlyMssSubfolderName(yearFolderName, year)
+  );
+  const exactMatch = folders.find(
+    (f) => normalizeDriveFileName(String(f.name || '')) === expectedNormalized
+  );
+  if (exactMatch) {
+    return { id: exactMatch.id, name: exactMatch.name };
+  }
+
+  const flexiblePattern = new RegExp(
+    `^(?:play\\s*list[ys]?\\s*[-_]?\\s*)?${year}\\s*[_-]?\\s*mss$`,
+    'i'
+  );
+  const flexMatch = folders.find((f) => flexiblePattern.test(String(f.name || '').trim()));
+  if (flexMatch) {
+    return { id: flexMatch.id, name: flexMatch.name };
+  }
+
+  return undefined;
+}
+
+/**
+ * Creates a subfolder inside a Google Drive parent folder.
+ */
+async function createDriveSubfolder(
+  parentFolderId: string,
+  folderName: string,
+  token: string
+): Promise<{ folderId: string; folderName: string }> {
+  const res = await fetch(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name&supportsAllDrives=true',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [parentFolderId],
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw await buildDriveApiError(res);
+  }
+
+  const created = await res.json();
+  if (!created?.id) {
+    throw new Error(`Nepodařilo se vytvořit podsložku „${folderName}“ na Google Disku.`);
+  }
+
+  return {
+    folderId: created.id,
+    folderName: created.name || folderName,
+  };
+}
+
+/**
+ * Resolves (and optionally creates) the yearly MSS subfolder (e.g. "Playlisty 2027_mss")
+ * inside a yearly playlist folder.
+ */
+async function resolveYearlyMssSubfolder(
+  yearFolderId: string,
+  yearFolderName: string,
+  year: number,
+  token: string,
+  options?: { createIfMissing?: boolean; prelistedEntries?: any[] }
+): Promise<{ folderId: string | null; folderName: string; created: boolean }> {
+  const expectedName = getYearlyMssSubfolderName(yearFolderName, year);
+  const envOverride = (
+    process.env[`GOOGLE_DRIVE_YEAR_${year}_MSS_FOLDER_ID`] ||
+    process.env[`DRIVE_YEAR_${year}_MSS_FOLDER_ID`] ||
+    ''
+  ).trim();
+  if (envOverride) {
+    return {
+      folderId: extractFolderId(envOverride),
+      folderName: expectedName,
+      created: false,
+    };
+  }
+
+  const entries = options?.prelistedEntries ?? (await listSubfoldersInFolder(yearFolderId, token));
+  const matched = findYearlyMssSubfolderFromEntries(entries, yearFolderName, year);
+  if (matched) {
+    return {
+      folderId: matched.id,
+      folderName: matched.name,
+      created: false,
+    };
+  }
+
+  if (options?.createIfMissing) {
+    const created = await createDriveSubfolder(yearFolderId, expectedName, token);
+    addLog(
+      'info',
+      'MSS_SUBFOLDER_CREATED',
+      `Vytvořena podsložka pro MSS soubory „${created.folderName}“ (${created.folderId}) uvnitř složky „${yearFolderName}“ (${yearFolderId}).`
+    );
+    return {
+      folderId: created.folderId,
+      folderName: created.folderName,
+      created: true,
+    };
+  }
+
+  return {
+    folderId: null,
+    folderName: expectedName,
+    created: false,
+  };
+}
+
+/**
  * Resolves the "Osa seznam" folder inside the root "Playlisty" folder.
  */
 async function resolveOsaFolder(token: string): Promise<{ folderId: string; folderName: string }> {
@@ -978,6 +1116,9 @@ export interface DriveYearFolderCheck {
   folderName: string;
   folderId: string;
   accessible: boolean;
+  mssSubfolderName?: string;
+  mssSubfolderId?: string;
+  mssSubfolderAccessible?: boolean;
 }
 
 /**
@@ -1253,7 +1394,46 @@ export async function testDriveConnection(): Promise<{
       });
     }
   }
-  const yearFolders = Array.from(yearFolderMap.values()).sort((a, b) => a.year - b.year);
+  const yearFolders = await Promise.all(
+    Array.from(yearFolderMap.values())
+      .sort((a, b) => a.year - b.year)
+      .map(async (yf): Promise<DriveYearFolderCheck> => {
+        const expectedMssName = getYearlyMssSubfolderName(yf.folderName, yf.year);
+        if (!yf.accessible || !yf.folderId) {
+          return {
+            ...yf,
+            mssSubfolderName: expectedMssName,
+            mssSubfolderAccessible: false,
+          };
+        }
+
+        try {
+          const yearSubfolders = await listSubfoldersInFolder(yf.folderId, token);
+          const foundMss = findYearlyMssSubfolderFromEntries(
+            yearSubfolders,
+            yf.folderName,
+            yf.year
+          );
+          if (foundMss) {
+            return {
+              ...yf,
+              mssSubfolderName: foundMss.name,
+              mssSubfolderId: foundMss.id,
+              mssSubfolderAccessible: true,
+            };
+          }
+        } catch (err) {
+          console.warn(`Could not inspect MSS subfolder inside ${yf.folderName} (${yf.folderId}):`, err);
+        }
+
+        return {
+          ...yf,
+          mssSubfolderName: expectedMssName,
+          mssSubfolderId: '',
+          mssSubfolderAccessible: false,
+        };
+      })
+  );
 
   let overallStatus: 'OK' | 'API_DISABLED' | 'AUTH_ERROR' | 'FOLDER_NOT_SHARED' | 'FILES_MISSING' = 'OK';
   let message = 'Spojení s Google Diskem i všemi strukturovanými složkami je plně funkční!';
@@ -1700,8 +1880,9 @@ export interface ExportDriveOptions {
 }
 
 /**
- * Uploads an exported MSS XML string (and optional PDF) to the year-resolved folder
- * inside Google Drive "Playlisty" (e.g. "Playlisty 2027").
+ * Uploads an exported PDF directly to the year-resolved folder inside Google Drive "Playlisty"
+ * (e.g. "Playlisty 2027") and uploads the exported MSS XML into its dedicated "<yearFolder>_mss"
+ * subfolder (e.g. "Playlisty 2027_mss").
  */
 export async function exportToGoogleDrive(
   fileName: string,
@@ -1715,6 +1896,8 @@ export async function exportToGoogleDrive(
   fileName: string;
   folderId?: string;
   folderName?: string;
+  mssFolderId?: string;
+  mssFolderName?: string;
   resolvedYear?: number;
   yearSource?: EventYearSource;
   updatedExisting?: boolean;
@@ -1745,19 +1928,20 @@ export async function exportToGoogleDrive(
     addLog(
       'warning',
       'EXPORT_LOCAL_ONLY',
-      `Export "${mssTargetName}" dokončen lokálně (cílová složka: Playlisty / ${yearResolution.targetFolderName}). Pro uložení na Google Disk nastavte přihlášení v .env.`
+      `Export "${mssTargetName}" dokončen lokálně (cílové složky: PDF → Playlisty / ${yearResolution.targetFolderName}, MSS → Playlisty / ${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}). Pro uložení na Google Disk nastavte přihlášení v .env.`
     );
     lastExportedAt = Date.now();
     return {
       success: true,
       fileName: mssTargetName,
       folderName: yearResolution.targetFolderName,
+      mssFolderName: yearResolution.targetMssSubfolderName,
       resolvedYear: yearResolution.year,
       yearSource: yearResolution.source,
       canOverwrite: allowOverwrite,
       authRole: effectiveRole,
       tokenVerified: options?.tokenVerified,
-      message: `Export připraven k lokálnímu stažení (cílová složka na Disku: Playlisty / ${yearResolution.targetFolderName}; přidejte Google Drive přihlášení do .env pro upload).`,
+      message: `Export připraven k lokálnímu stažení (cíl na Disku: PDF → Playlisty / ${yearResolution.targetFolderName}, MSS → Playlisty / ${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}; přidejte Google Drive přihlášení do .env pro upload).`,
     };
   }
 
@@ -1765,27 +1949,47 @@ export async function exportToGoogleDrive(
     addLog(
       'info',
       'EXPORT_START',
-      `Ukládám soubor ${mssTargetName} do roční složky ${yearResolution.targetFolderName} (zdroj roku: ${yearResolution.source}, role: ${effectiveRole})...`
+      `Ukládám PDF do "${yearResolution.targetFolderName}" a MSS "${mssTargetName}" do podsložky "${yearResolution.targetMssSubfolderName}" (zdroj roku: ${yearResolution.source}, role: ${effectiveRole})...`
     );
     const token = await getDriveAccessToken();
 
-    // 1. Resolve target yearly folder inside "Playlisty"
+    // 1. Resolve target yearly folder inside "Playlisty" (PDF destination)
     const { folderId: targetFolderId, folderName: targetFolderName } =
       await resolveYearlyPlaylistFolder(yearResolution.year, token);
 
-    // 2. Check existing files in target folder (case- & Unicode-normalization-insensitive, newest match first)
-    const folderFiles = await listFilesInFolder(targetFolderId, token);
-    const existingMss = findNewestMatchingFile(folderFiles, mssTargetName);
-    const existingPdf = pdfBase64 ? findNewestMatchingFile(folderFiles, pdfTargetName) : undefined;
+    // 2. Inspect yearly folder entries and locate (read-only) the dedicated "_mss" subfolder
+    const yearFolderEntries = await listFilesInFolder(targetFolderId, token);
+    const yearFolderFiles = yearFolderEntries.filter(
+      (f) => f?.mimeType !== 'application/vnd.google-apps.folder'
+    );
+    const mssSubfolderLookup = await resolveYearlyMssSubfolder(
+      targetFolderId,
+      targetFolderName,
+      yearResolution.year,
+      token,
+      { createIfMissing: false, prelistedEntries: yearFolderEntries }
+    );
+    let mssFolderId = mssSubfolderLookup.folderId;
+    let mssFolderName = mssSubfolderLookup.folderName;
+
+    const mssFolderFiles = mssFolderId
+      ? (await listFilesInFolder(mssFolderId, token)).filter(
+          (f) => f?.mimeType !== 'application/vnd.google-apps.folder'
+        )
+      : [];
+
+    // Check existing files separately in each target folder (newest match first)
+    const existingMss = findNewestMatchingFile(mssFolderFiles, mssTargetName);
+    const existingPdf = pdfBase64 ? findNewestMatchingFile(yearFolderFiles, pdfTargetName) : undefined;
 
     const existingMatches: string[] = [];
-    if (existingMss?.name) existingMatches.push(existingMss.name);
-    if (existingPdf?.name) existingMatches.push(existingPdf.name);
+    if (existingMss?.name) existingMatches.push(`${mssFolderName}/${existingMss.name}`);
+    if (existingPdf?.name) existingMatches.push(`${targetFolderName}/${existingPdf.name}`);
 
-    // Atomic conflict check BEFORE uploading either .mss or .pdf
+    // Atomic conflict check BEFORE creating subfolder or uploading either .mss or .pdf
     if (existingMatches.length > 0) {
       if (!allowOverwrite) {
-        const conflictMsg = `Setlist „${safeFileName}“ už ve složce „${targetFolderName}“ na Google Disku existuje (${existingMatches.join(', ')}). S vaším PINem nelze existující soubory přepisovat – změňte prosím název setlistu a zkuste export znovu.`;
+        const conflictMsg = `Setlist „${safeFileName}“ už na Google Disku existuje (${existingMatches.join(', ')}). S vaším PINem nelze existující soubory přepisovat – změňte prosím název setlistu a zkuste export znovu.`;
         addLog(
           'warning',
           'EXPORT_OVERWRITE_BLOCKED',
@@ -1801,6 +2005,8 @@ export async function exportToGoogleDrive(
           fileName: mssTargetName,
           folderId: targetFolderId,
           folderName: targetFolderName,
+          mssFolderId: mssFolderId || undefined,
+          mssFolderName,
           resolvedYear: yearResolution.year,
           yearSource: yearResolution.source,
           existingFiles: existingMatches,
@@ -1810,7 +2016,7 @@ export async function exportToGoogleDrive(
       }
 
       if (!confirmOverwrite) {
-        const confirmMsg = `Setlist „${safeFileName}“ už ve složce „${targetFolderName}“ na Google Disku existuje (${existingMatches.join(', ')}). Chcete stávající soubory přepsat, nebo setlist přejmenovat?`;
+        const confirmMsg = `Setlist „${safeFileName}“ už na Google Disku existuje (${existingMatches.join(', ')}). Chcete stávající soubory přepsat, nebo setlist přejmenovat?`;
         addLog(
           'info',
           'EXPORT_OVERWRITE_CONFIRM',
@@ -1826,6 +2032,8 @@ export async function exportToGoogleDrive(
           fileName: mssTargetName,
           folderId: targetFolderId,
           folderName: targetFolderName,
+          mssFolderId: mssFolderId || undefined,
+          mssFolderName,
           resolvedYear: yearResolution.year,
           yearSource: yearResolution.source,
           existingFiles: existingMatches,
@@ -1835,12 +2043,32 @@ export async function exportToGoogleDrive(
       }
     }
 
+    // Ensure the dedicated "_mss" subfolder exists before uploading .mss
+    if (!mssFolderId) {
+      const createdSubfolder = await resolveYearlyMssSubfolder(
+        targetFolderId,
+        targetFolderName,
+        yearResolution.year,
+        token,
+        { createIfMissing: true, prelistedEntries: yearFolderEntries }
+      );
+      mssFolderId = createdSubfolder.folderId;
+      mssFolderName = createdSubfolder.folderName;
+      if (!mssFolderId) {
+        throw new Error(
+          `Nepodařilo se připravit cílovou podsložku „${mssFolderName}“ ve složce „${targetFolderName}“.`
+        );
+      }
+    }
+
     const canPatchNow = allowOverwrite && confirmOverwrite;
     const existingMssId = canPatchNow && existingMss?.id ? existingMss.id : null;
 
-    // 3. Upload or update MSS XML file
+    // 3. Upload or update MSS XML file into "<yearFolder>_mss"
     const mssBoundary = '-------MssBoundary' + Math.random().toString(36).substring(2);
-    const mssMetadata = existingMssId ? { name: mssTargetName } : { name: mssTargetName, parents: [targetFolderId] };
+    const mssMetadata = existingMssId
+      ? { name: mssTargetName }
+      : { name: mssTargetName, parents: [mssFolderId] };
 
     const mssBody =
       `--${mssBoundary}\r\n` +
@@ -1872,7 +2100,7 @@ export async function exportToGoogleDrive(
     const mssResult = await mssRes.json();
     let pdfFileId: string | undefined;
 
-    // 4. If PDF Base64 is also supplied, upload or overwrite PDF file too
+    // 4. If PDF Base64 is also supplied, upload or overwrite PDF directly into the yearly folder
     if (pdfBase64) {
       const pdfUpload = await uploadPdfToDriveFolder(
         targetFolderId,
@@ -1895,8 +2123,18 @@ export async function exportToGoogleDrive(
     addLog(
       'success',
       'EXPORT_SUCCESS',
-      `Soubor "${mssTargetName}" byl úspěšně ${updatedExisting ? 'aktualizován (přepsán)' : 'uložen'} na Google Disk do složky "${targetFolderName}" (${targetFolderId}).`
+      pdfBase64
+        ? `Export "${safeFileName}" ${updatedExisting ? 'aktualizován (přepsán)' : 'uložen'}: PDF → "${targetFolderName}" (${targetFolderId}), MSS → "${targetFolderName} / ${mssFolderName}" (${mssFolderId}).`
+        : `Soubor "${mssTargetName}" byl úspěšně ${updatedExisting ? 'aktualizován (přepsán)' : 'uložen'} na Google Disk do složky "${targetFolderName} / ${mssFolderName}" (${mssFolderId}).`
     );
+
+    const successMsg = pdfBase64
+      ? updatedExisting
+        ? `Setlist „${safeFileName}“ byl aktualizován: PDF → „Playlisty / ${targetFolderName}“, MSS → „Playlisty / ${targetFolderName} / ${mssFolderName}“!`
+        : `Setlist „${safeFileName}“ byl uložen: PDF → „Playlisty / ${targetFolderName}“, MSS → „Playlisty / ${targetFolderName} / ${mssFolderName}“!`
+      : updatedExisting
+      ? `Setlist „${mssTargetName}“ byl úspěšně aktualizován (přepsán) na Google Disku ve složce „Playlisty / ${targetFolderName} / ${mssFolderName}“!`
+      : `Setlist „${mssTargetName}“ byl úspěšně uložen na Google Disk do složky „Playlisty / ${targetFolderName} / ${mssFolderName}“!`;
 
     return {
       success: true,
@@ -1905,15 +2143,15 @@ export async function exportToGoogleDrive(
       fileName: mssTargetName,
       folderId: targetFolderId,
       folderName: targetFolderName,
+      mssFolderId,
+      mssFolderName,
       resolvedYear: yearResolution.year,
       yearSource: yearResolution.source,
       updatedExisting,
       canOverwrite: allowOverwrite,
       authRole: effectiveRole,
       tokenVerified: options?.tokenVerified,
-      message: updatedExisting
-        ? `Setlist „${mssTargetName}“ byl úspěšně aktualizován (přepsán) na Google Disku ve složce „Playlisty / ${targetFolderName}“!`
-        : `Setlist „${mssTargetName}“ byl úspěšně uložen na Google Disk do složky „Playlisty / ${targetFolderName}“!`,
+      message: successMsg,
     };
   } catch (err: any) {
     addLog('error', 'EXPORT_ERROR', `Chyba při exportu na Disk: ${err.message}`);
@@ -1921,6 +2159,7 @@ export async function exportToGoogleDrive(
       success: false,
       fileName: mssTargetName,
       folderName: yearResolution.targetFolderName,
+      mssFolderName: yearResolution.targetMssSubfolderName,
       resolvedYear: yearResolution.year,
       yearSource: yearResolution.source,
       authRole: effectiveRole,
@@ -2291,7 +2530,7 @@ export async function listDriveSetlists(folderKey?: string): Promise<{
     foldersToInspect.map(async (folder) => {
       try {
         const rawFiles = await listFilesInFolder(folder.folderId, token);
-        return rawFiles
+        const directFiles = rawFiles
           .filter((f) => f.mimeType !== 'application/vnd.google-apps.folder')
           .filter((f) => /\.(mss|xml|pdf)$/i.test(String(f.name || '')))
           .map<DriveSetlistFileEntry>((f) => ({
@@ -2305,6 +2544,37 @@ export async function listDriveSetlists(folderKey?: string): Promise<{
             folderId: folder.folderId,
             fileType: /\.pdf$/i.test(String(f.name || '')) ? 'pdf' : 'mss',
           }));
+
+        let mssSubFiles: DriveSetlistFileEntry[] = [];
+        if (folder.kind === 'year' && folder.year) {
+          const mssSub = findYearlyMssSubfolderFromEntries(rawFiles, folder.label, folder.year);
+          if (mssSub) {
+            try {
+              const rawMssFiles = await listFilesInFolder(mssSub.id, token);
+              mssSubFiles = rawMssFiles
+                .filter((f) => f.mimeType !== 'application/vnd.google-apps.folder')
+                .filter((f) => /\.(mss|xml|pdf)$/i.test(String(f.name || '')))
+                .map<DriveSetlistFileEntry>((f) => ({
+                  id: f.id,
+                  name: f.name,
+                  mimeType: f.mimeType,
+                  size: f.size,
+                  modifiedTime: f.modifiedTime,
+                  folderKey: folder.key,
+                  folderName: `${folder.label} / ${mssSub.name}`,
+                  folderId: mssSub.id,
+                  fileType: /\.pdf$/i.test(String(f.name || '')) ? 'pdf' : 'mss',
+                }));
+            } catch (subErr) {
+              console.warn(
+                `Failed to list files in MSS subfolder ${mssSub.name} (${mssSub.id}):`,
+                subErr
+              );
+            }
+          }
+        }
+
+        return [...directFiles, ...mssSubFiles];
       } catch (err) {
         console.warn(`Failed to list files in folder ${folder.label} (${folder.folderId}):`, err);
         return [];
@@ -2383,7 +2653,36 @@ export async function downloadDriveSetlistMss(fileId: string): Promise<{
   }
 
   const parents: string[] = Array.isArray(meta.parents) ? meta.parents : [];
-  if (!parents.some((parentId) => allowedParentIds.has(parentId))) {
+  let isAllowed = parents.some((parentId) => allowedParentIds.has(parentId));
+
+  // Also allow files located inside a direct subfolder (e.g. "Playlisty 2027 / Playlisty 2027_mss")
+  if (!isAllowed && parents.length > 0) {
+    for (const parentId of parents) {
+      try {
+        const parentRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(parentId)}?fields=id,mimeType,parents,trashed&supportsAllDrives=true`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        if (!parentRes.ok) continue;
+        const parentMeta = await parentRes.json();
+        const grandParents: string[] = Array.isArray(parentMeta?.parents) ? parentMeta.parents : [];
+        if (
+          !parentMeta?.trashed &&
+          parentMeta?.mimeType === 'application/vnd.google-apps.folder' &&
+          grandParents.some((gpId) => allowedParentIds.has(gpId))
+        ) {
+          isAllowed = true;
+          break;
+        }
+      } catch {
+        // ignore parent lookup error and continue checking remaining parents
+      }
+    }
+  }
+
+  if (!isAllowed) {
     throw new Error('Soubor se nenachází v povolené složce Playlisty kapely.');
   }
 

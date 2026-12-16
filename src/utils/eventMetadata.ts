@@ -10,6 +10,7 @@ export interface EventYearResolution {
   year: number;
   source: EventYearSource;
   targetFolderName: string;
+  targetMssSubfolderName: string;
   isoDate?: string;
   czechDate?: string;
   calendarYear?: number;
@@ -268,6 +269,7 @@ export function resolveEventYear(params: {
     year,
     source,
     targetFolderName: `Playlisty ${year}`,
+    targetMssSubfolderName: `Playlisty ${year}_mss`,
     isoDate,
     czechDate,
     calendarYear,

@@ -62,6 +62,9 @@ interface YearFolderStatus {
   folderName: string;
   folderId: string;
   accessible: boolean;
+  mssSubfolderName?: string;
+  mssSubfolderId?: string;
+  mssSubfolderAccessible?: boolean;
 }
 
 interface TestReport {
@@ -669,7 +672,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-700/60">
+                <div className="text-[11px] text-slate-400 pt-1 border-t border-slate-700/60">
+                  PDF → <code className="text-indigo-300">Playlisty &#123;rok&#125;</code> &bull; MSS →{' '}
+                  <code className="text-emerald-300">Playlisty &#123;rok&#125; / Playlisty &#123;rok&#125;_mss</code>{' '}
+                  (vytvoří se automaticky při exportu, pokud neexistuje)
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 pt-1">
                   {(testReport?.yearFolders && testReport.yearFolders.length > 0
                     ? testReport.yearFolders
                     : [2025, 2026, 2027, 2028, 2029].map((year) => ({
@@ -677,25 +686,43 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         folderName: `Playlisty ${year}`,
                         folderId: serverStatus?.yearFolderIds?.[String(year)] || '',
                         accessible: false,
+                        mssSubfolderName: `Playlisty ${year}_mss`,
+                        mssSubfolderId: '',
+                        mssSubfolderAccessible: false,
                       }))
-                  ).map((yf) => (
-                    <span
-                      key={yf.year}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold ${
-                        yf.accessible
-                          ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300'
-                          : 'bg-slate-900 border-slate-700 text-slate-300'
-                      }`}
-                      title={yf.folderId ? `ID: ${yf.folderId}` : 'Nenalezeno'}
-                    >
-                      {yf.accessible ? (
-                        <CheckCircle className="w-3 h-3 text-emerald-400" />
-                      ) : (
-                        <Folder className="w-3 h-3 text-slate-400" />
-                      )}
-                      <span>{yf.folderName}</span>
-                    </span>
-                  ))}
+                  ).map((yf) => {
+                    const mssName = yf.mssSubfolderName || `${yf.folderName}_mss`;
+                    const mssTitle = yf.mssSubfolderAccessible
+                      ? `${mssName} (ID: ${yf.mssSubfolderId || 'OK'})`
+                      : `${mssName} (vytvoří se automaticky při prvním exportu)`;
+                    return (
+                      <span
+                        key={yf.year}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold ${
+                          yf.accessible
+                            ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300'
+                            : 'bg-slate-900 border-slate-700 text-slate-300'
+                        }`}
+                        title={`${yf.folderId ? `ID: ${yf.folderId}` : 'Nenalezeno'} • ${mssTitle}`}
+                      >
+                        {yf.accessible ? (
+                          <CheckCircle className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Folder className="w-3 h-3 text-slate-400" />
+                        )}
+                        <span>{yf.folderName}</span>
+                        <span
+                          className={`ml-0.5 px-1 py-0.2 rounded text-[10px] font-mono border ${
+                            yf.mssSubfolderAccessible
+                              ? 'bg-emerald-900/60 border-emerald-600/60 text-emerald-200'
+                              : 'bg-slate-800/80 border-slate-700 text-slate-400'
+                          }`}
+                        >
+                          /_mss
+                        </span>
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -905,7 +932,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   </h3>
                 </div>
                 <p className="text-xs text-slate-300">
-                  Roční exportní podsložky (<strong>Playlisty 2025–2029+</strong>) se vyhledávají automaticky uvnitř hlavní složky <strong>Playlisty</strong>. Můžete vložit ID nebo celý URL odkaz složky.
+                  Roční exportní podsložky (<strong>Playlisty 2025–2029+</strong>) se vyhledávají automaticky uvnitř hlavní složky <strong>Playlisty</strong>. Soubory <strong>PDF</strong> se ukládají přímo do roční složky a soubory <strong>.mss</strong> do její podsložky <strong>Playlisty &#123;rok&#125;_mss</strong>. Můžete vložit ID nebo celý URL odkaz složky.
                 </p>
 
                 {/* Root Playlisty Folder Input */}
@@ -1077,7 +1104,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 <div className="p-3 rounded-lg bg-slate-800/60 border border-slate-700">
                   <div className="font-bold text-white mb-1">3. Nasdílení nadřazené složky „Playlisty“ na Disku</div>
                   <p className="mb-2">
-                    Otevřete svůj Google Disk, najděte nadřazenou složku <strong>Playlisty</strong> (která obsahuje <em>Play listy MobileSheets_data</em>, roční složky <em>Playlisty 2025–2029</em> a <em>Osa seznam</em>), klikněte na <strong>Sdílet</strong> a nastavte oprávnění <strong>Editor</strong> (všechny podsložky přístup automaticky zdědí).
+                    Otevřete svůj Google Disk, najděte nadřazenou složku <strong>Playlisty</strong> (která obsahuje <em>Play listy MobileSheets_data</em>, roční složky <em>Playlisty 2025–2029</em> s podsložkami <em>Playlisty &#123;rok&#125;_mss</em> a <em>Osa seznam</em>), klikněte na <strong>Sdílet</strong> a nastavte oprávnění <strong>Editor</strong> (všechny podsložky přístup automaticky zdědí).
                   </p>
                   {serverStatus?.clientEmail && (
                     <div className="flex items-center gap-2 bg-slate-950 p-2 rounded border border-slate-800">

@@ -403,6 +403,7 @@ function SetlistStudio() {
     message?: string;
     existingFiles?: string[];
     folderName?: string;
+    mssFolderName?: string;
     resolvedYear?: number;
     canOverwrite?: boolean;
   }>({ state: 'idle' });
@@ -2021,6 +2022,7 @@ function SetlistStudio() {
     setDriveExportStatus({
       state: 'uploading',
       folderName: yearResolution.targetFolderName,
+      mssFolderName: yearResolution.targetMssSubfolderName,
       resolvedYear: yearResolution.year,
     });
 
@@ -2058,7 +2060,7 @@ function SetlistStudio() {
         stepLabel: 'Zahajuji proces exportu...',
         steps: DEFAULT_EXPORT_PROGRESS.steps.map((s) => ({ ...s, status: 'pending' })),
         logs: [
-          `${formatTime()} Zahájeno generování exportních souborů pro: ${safeName} → cíl: Playlisty / ${yearResolution.targetFolderName}`,
+          `${formatTime()} Zahájeno generování exportních souborů pro: ${safeName} → PDF: Playlisty / ${yearResolution.targetFolderName}, MSS: Playlisty / ${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}`,
         ],
       });
 
@@ -2093,7 +2095,9 @@ function SetlistStudio() {
 
       if (isOnline) {
         updateStep('drive_auth', 'in_progress', 82, 'Připojuji se ke Google Disku...');
-        pushLog(`Ověřuji spojení a vyhledávám roční složku „Playlisty / ${yearResolution.targetFolderName}“...`);
+        pushLog(
+          `Ověřuji spojení a vyhledávám roční složku „Playlisty / ${yearResolution.targetFolderName}“ a podsložku „${yearResolution.targetMssSubfolderName}“...`
+        );
 
         const reader = new FileReader();
         const base64Promise = new Promise<string>((resolve) => {
@@ -2104,7 +2108,9 @@ function SetlistStudio() {
 
         updateStep('drive_auth', 'done', 88, 'Google Drive API připojeno');
         updateStep('drive_upload', 'in_progress', 92, `Ukládám do ${yearResolution.targetFolderName}...`);
-        pushLog(`Odesílám soubory "${mssFileName}" a "${pdfFileName}" do složky „Playlisty / ${yearResolution.targetFolderName}“...`);
+        pushLog(
+          `Odesílám PDF "${pdfFileName}" do „Playlisty / ${yearResolution.targetFolderName}“ a MSS "${mssFileName}" do „Playlisty / ${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}“...`
+        );
 
         const res = await fetch('/api/drive/export', {
           method: 'POST',
@@ -2121,18 +2127,22 @@ function SetlistStudio() {
 
         const data = await res.json().catch(() => ({}));
         const resolvedFolder = data.folderName || yearResolution.targetFolderName;
+        const resolvedMssFolder = data.mssFolderName || `${resolvedFolder}_mss`;
         const resolvedYear = data.resolvedYear || yearResolution.year;
 
         if (res.ok && data.success !== false) {
-          pushLog(`✓ Úspěšně nahráno do „Playlisty / ${resolvedFolder}“ (ID souboru: ${data.mssFileId || 'export_ok'}).`);
-          updateStep('drive_upload', 'done', 100, `Uloženo do ${resolvedFolder}`);
+          pushLog(
+            `✓ Úspěšně nahráno: PDF → „Playlisty / ${resolvedFolder}“, MSS → „Playlisty / ${resolvedFolder} / ${resolvedMssFolder}“ (ID souboru: ${data.mssFileId || 'export_ok'}).`
+          );
+          updateStep('drive_upload', 'done', 100, `Uloženo do ${resolvedFolder} (+ _mss)`);
           setDriveExportStatus({
             state: 'success',
             folderName: resolvedFolder,
+            mssFolderName: resolvedMssFolder,
             resolvedYear,
             message:
               data.message ||
-              `Setlist "${mssFileName}" byl úspěšně uložen na Google Disk do složky „Playlisty / ${resolvedFolder}“!`,
+              `Setlist "${safeName}" byl uložen: PDF → „Playlisty / ${resolvedFolder}“, MSS → „Playlisty / ${resolvedFolder} / ${resolvedMssFolder}“!`,
           });
         } else if (
           res.status === 409 ||
@@ -2160,6 +2170,7 @@ function SetlistStudio() {
           setDriveExportStatus({
             state: 'conflict',
             folderName: resolvedFolder,
+            mssFolderName: resolvedMssFolder,
             resolvedYear,
             message: conflictMsg,
             existingFiles: Array.isArray(data.existingFiles) ? data.existingFiles : undefined,
@@ -2172,7 +2183,9 @@ function SetlistStudio() {
       } else {
         updateStep('drive_auth', 'done', 88, 'Offline režim');
         updateStep('drive_upload', 'done', 100, 'Uloženo do lokální paměti');
-        pushLog(`Offline režim: Export zařazen do lokální IndexedDB fronty (cíl po připojení: Playlisty / ${yearResolution.targetFolderName}).`);
+        pushLog(
+          `Offline režim: Export zařazen do lokální IndexedDB fronty (cíl po připojení: PDF → Playlisty / ${yearResolution.targetFolderName}, MSS → Playlisty / ${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}).`
+        );
 
         await storage.addPendingUpload({
           id: `upload-${Date.now()}-bundle`,
@@ -2190,6 +2203,7 @@ function SetlistStudio() {
         setDriveExportStatus({
           state: 'offline_queued',
           folderName: yearResolution.targetFolderName,
+          mssFolderName: yearResolution.targetMssSubfolderName,
           resolvedYear: yearResolution.year,
         });
       }
@@ -2200,6 +2214,7 @@ function SetlistStudio() {
       setDriveExportStatus({
         state: 'error',
         folderName: yearResolution.targetFolderName,
+        mssFolderName: yearResolution.targetMssSubfolderName,
         resolvedYear: yearResolution.year,
         message: err.message || 'Chyba při ukládání na Google Disk.',
       });

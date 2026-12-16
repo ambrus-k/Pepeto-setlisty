@@ -130,8 +130,8 @@ export const Header: React.FC<HeaderProps> = ({
               size="compact"
               title={
                 yearResolution.hasYearMismatch
-                  ? `Rok v datu (${yearResolution.calendarYear}) se liší od roku v názvu (${yearResolution.nameYear}). Export použije kalendářní datum → složka „${yearResolution.targetFolderName}“.`
-                  : `Vybrat datum akce z kalendáře (cílová složka: Playlisty / ${yearResolution.targetFolderName})`
+                  ? `Rok v datu (${yearResolution.calendarYear}) se liší od roku v názvu (${yearResolution.nameYear}). Export použije kalendářní datum → PDF: „${yearResolution.targetFolderName}“, MSS: „${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}“.`
+                  : `Vybrat datum akce z kalendáře (PDF: Playlisty / ${yearResolution.targetFolderName} • MSS: ${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName})`
               }
             />
             <span
@@ -144,8 +144,8 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
               title={
                 yearResolution.hasYearMismatch
-                  ? `Pozor: rok v kalendáři (${yearResolution.calendarYear}) se liší od roku v názvu (${yearResolution.nameYear}). Export půjde do „${yearResolution.targetFolderName}“.`
-                  : `Cílová složka na Google Disku: Playlisty / ${yearResolution.targetFolderName}`
+                  ? `Pozor: rok v kalendáři (${yearResolution.calendarYear}) se liší od roku v názvu (${yearResolution.nameYear}). PDF půjde do „${yearResolution.targetFolderName}“, MSS do „${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}“.`
+                  : `Cíl na Google Disku: PDF → Playlisty / ${yearResolution.targetFolderName} • MSS → ${yearResolution.targetFolderName} / ${yearResolution.targetMssSubfolderName}`
               }
             >
               {yearResolution.hasYearMismatch ? (
@@ -286,7 +286,7 @@ export const Header: React.FC<HeaderProps> = ({
                         Export MSS na Disk
                       </div>
                       <div className="text-[0.6875rem] text-slate-500 dark:text-slate-400">
-                        Uložit .mss a .pdf do „{yearResolution.targetFolderName}“
+                        PDF do „{yearResolution.targetFolderName}“ • .mss do „{yearResolution.targetMssSubfolderName}“
                       </div>
                     </div>
                   </button>

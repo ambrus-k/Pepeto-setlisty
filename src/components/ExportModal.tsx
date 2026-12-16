@@ -61,6 +61,7 @@ interface Props {
     message?: string;
     existingFiles?: string[];
     folderName?: string;
+    mssFolderName?: string;
     resolvedYear?: number;
     canOverwrite?: boolean;
   };
@@ -238,6 +239,11 @@ export const ExportModal: React.FC<Props> = ({
   const effectiveResolution =
     resolvedYearInfo || resolveEventYear({ eventDate, eventName });
   const targetFolderLabel = driveStatus.folderName || effectiveResolution.targetFolderName;
+  const targetMssFolderLabel =
+    driveStatus.mssFolderName ||
+    (driveStatus.folderName
+      ? `${driveStatus.folderName}_mss`
+      : effectiveResolution.targetMssSubfolderName);
   const pdfFileName = `${safeName}.pdf`;
   const mssFileName = `${safeName}.mss`;
   const trimmedRenameDraft = renameDraft.trim();
@@ -296,9 +302,13 @@ export const ExportModal: React.FC<Props> = ({
                     {' '}&bull; Datum: <strong className="text-slate-900 dark:text-white">{czechDate}</strong>
                   </>
                 ) : null}{' '}
-                &bull; Cíl:{' '}
+                &bull; PDF:{' '}
                 <code className="font-mono text-indigo-600 dark:text-indigo-300">
                   Playlisty / {targetFolderLabel}
+                </code>
+                {' '}&bull; MSS:{' '}
+                <code className="font-mono text-emerald-600 dark:text-emerald-300">
+                  {targetFolderLabel} / {targetMssFolderLabel}
                 </code>
               </p>
             </div>
@@ -325,11 +335,11 @@ export const ExportModal: React.FC<Props> = ({
               <span className="text-slate-500 dark:text-slate-400">Datum: </span>
               <strong className="text-slate-900 dark:text-white">{czechDate || 'Nevybráno'}</strong>
             </div>
-            <div className="flex items-center gap-1 truncate">
+            <div className="flex items-center gap-1 truncate" title={`PDF: Playlisty / ${targetFolderLabel} | MSS: Playlisty / ${targetFolderLabel} / ${targetMssFolderLabel}`}>
               <Folder className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" />
-              <span className="text-slate-500 dark:text-slate-400">Složka: </span>
-              <strong className="text-indigo-700 dark:text-indigo-300 font-mono">
-                Playlisty / {targetFolderLabel}
+              <span className="text-slate-500 dark:text-slate-400">PDF/MSS: </span>
+              <strong className="text-indigo-700 dark:text-indigo-300 font-mono truncate">
+                {targetFolderLabel} (+ {targetMssFolderLabel})
               </strong>
             </div>
           </div>
@@ -860,9 +870,13 @@ export const ExportModal: React.FC<Props> = ({
                       Soubor už na Google Disku existuje
                     </h3>
                     <div className="text-xs text-slate-400 mt-0.5">
-                      Cílová složka:{' '}
+                      Cíl PDF:{' '}
                       <code className="font-mono text-amber-300">
                         Playlisty / {targetFolderLabel}
+                      </code>
+                      {' '}• MSS:{' '}
+                      <code className="font-mono text-emerald-300">
+                        {targetFolderLabel} / {targetMssFolderLabel}
                       </code>
                     </div>
                   </div>
