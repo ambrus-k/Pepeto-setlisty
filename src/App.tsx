@@ -32,6 +32,7 @@ import {
   DuplicateSongModal,
   PendingDuplicateConfirmation,
 } from './components/DuplicateSongModal';
+import { DeleteSetConfirmModal } from './components/DeleteSetConfirmModal';
 import { importMssText, importXlsxBuffer, ImportResult } from './services/importSetlist';
 import {
   createDefaultSets,
@@ -392,7 +393,13 @@ function SetlistStudio() {
   const [pairingSong, setPairingSong] = useState<Song | null>(null);
   const [inspectedSong, setInspectedSong] = useState<Song | null>(null);
   const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicateConfirmation | null>(null);
+  const [pendingDeleteSetId, setPendingDeleteSetId] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<ExportProgressState>(DEFAULT_EXPORT_PROGRESS);
+
+  const pendingDeleteSet = useMemo(
+    () => sets.find((s) => s.id === pendingDeleteSetId) || null,
+    [sets, pendingDeleteSetId]
+  );
 
   // Generated artifacts for Export Modal
   const [exportedPdfBlob, setExportedPdfBlob] = useState<Blob | null>(null);
@@ -1105,8 +1112,19 @@ function SetlistStudio() {
     }
   };
 
-  const handleDeleteSet = (id: string) => {
+  const handleRequestDeleteSet = (id: string) => {
     if (sets.length <= 1) return;
+    setPendingDeleteSetId(id);
+  };
+
+  const handleConfirmDeleteSet = () => {
+    if (!pendingDeleteSet || sets.length <= 1) {
+      setPendingDeleteSetId(null);
+      return;
+    }
+    const id = pendingDeleteSet.id;
+    const deletedName = pendingDeleteSet.name;
+    setPendingDeleteSetId(null);
     recordHistory('Smazání setlistu');
     const updated = renumberSets(sets.filter((s) => s.id !== id));
     setSets(updated);
@@ -1117,6 +1135,7 @@ function SetlistStudio() {
     if (rightSourceId === id) {
       handleChangePaneSource('right', fallbackId);
     }
+    showSuccess(`Set „${deletedName}“ byl odstraněn.`);
   };
 
   // Multi-selection toggle (Click = toggle, Shift+Click = range select)
@@ -1773,7 +1792,8 @@ function SetlistStudio() {
     isSetlistManagerOpen ||
     pairingSong !== null ||
     inspectedSong !== null ||
-    pendingDuplicate !== null;
+    pendingDuplicate !== null ||
+    pendingDeleteSet !== null;
 
   useEffect(() => {
     if (anyModalOpen) return;
@@ -2448,7 +2468,7 @@ function SetlistStudio() {
         activePane={activePane}
         onSelectSet={handleSelectSetFromTabs}
         onAddSet={handleAddSet}
-        onDeleteSet={handleDeleteSet}
+        onDeleteSet={handleRequestDeleteSet}
       />
 
       {/* Row 3: Unified Total Commander Action, Search & Filter Bar (for Active Pane) */}
@@ -2713,6 +2733,21 @@ function SetlistStudio() {
       <DuplicateSongModal
         confirmation={pendingDuplicate}
         onCancel={() => setPendingDuplicate(null)}
+      />
+
+      {/* Delete Set Confirmation Modal */}
+      <DeleteSetConfirmModal
+        targetSet={
+          pendingDeleteSet
+            ? {
+                id: pendingDeleteSet.id,
+                name: pendingDeleteSet.name,
+                songCount: pendingDeleteSet.songIds.length,
+              }
+            : null
+        }
+        onConfirm={handleConfirmDeleteSet}
+        onCancel={() => setPendingDeleteSetId(null)}
       />
     </div>
   );

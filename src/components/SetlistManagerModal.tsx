@@ -33,6 +33,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { SetlistGroup } from '../types';
+import { DeleteSetConfirmModal } from './DeleteSetConfirmModal';
 import {
   composeNumberedSetName,
   extractSetCustomLabel,
@@ -285,6 +286,7 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
   const [isConfirmingReset, setIsConfirmingReset] = useState(false);
   const [namesResetNotice, setNamesResetNotice] = useState(false);
   const [pendingDuplicateIndex, setPendingDuplicateIndex] = useState<number | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -304,11 +306,12 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
       setIsConfirmingReset(false);
       setNamesResetNotice(false);
       setPendingDuplicateIndex(null);
+      setPendingDeleteId(null);
     }
   }, [isOpen, sets]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || pendingDeleteId !== null) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -316,7 +319,7 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, pendingDeleteId, onClose]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -414,9 +417,22 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
 
   const handleDelete = (id: string) => {
     if (draftSets.length <= 1) return;
-    setDraftSets((prev) => prev.filter((s) => s.id !== id));
-    setPendingDuplicateIndex(null);
+    setPendingDeleteId(id);
   };
+
+  const confirmDelete = () => {
+    if (!pendingDeleteId || draftSets.length <= 1) {
+      setPendingDeleteId(null);
+      return;
+    }
+    setDraftSets((prev) => prev.filter((s) => s.id !== pendingDeleteId));
+    setPendingDuplicateIndex(null);
+    setPendingDeleteId(null);
+  };
+
+  const pendingDeleteSet = pendingDeleteId
+    ? draftSets.find((s) => s.id === pendingDeleteId) || null
+    : null;
 
   const handleAddSet = () => {
     const newId = `set-${Date.now()}`;
@@ -676,6 +692,20 @@ export const SetlistManagerModal: React.FC<SetlistManagerModalProps> = ({
           </div>
         </div>
       </div>
+
+      <DeleteSetConfirmModal
+        targetSet={
+          pendingDeleteSet
+            ? {
+                id: pendingDeleteSet.id,
+                name: pendingDeleteSet.name,
+                songCount: pendingDeleteSet.songIds.length,
+              }
+            : null
+        }
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDeleteId(null)}
+      />
     </div>
   );
 };

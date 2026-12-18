@@ -726,7 +726,13 @@ export const CommanderToolbar: React.FC<CommanderToolbarProps> = ({
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                   Filtry a řazení
                 </span>
-                <span className="rounded-md bg-indigo-100 dark:bg-indigo-950/80 border border-indigo-200 dark:border-indigo-700/60 px-2 py-0.5 text-[0.6875rem] font-bold text-indigo-700 dark:text-indigo-200">
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-[0.6875rem] font-bold ${
+                    activePane === 'left'
+                      ? 'bg-blue-100 dark:bg-blue-950/80 border-blue-200 dark:border-blue-700/60 text-blue-700 dark:text-blue-200'
+                      : 'bg-emerald-100 dark:bg-emerald-950/80 border-emerald-200 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-200'
+                  }`}
+                >
                   {activePane === 'left' ? 'Levé okno' : 'Pravé okno'}: {activeSourceLabel}
                 </span>
               </div>
